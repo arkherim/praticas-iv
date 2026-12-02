@@ -1,0 +1,10 @@
+__dados raw/*
+aux/
+docs/requisitos de entrega
+.env
+.venv/
+.tmp/
+.uv-cache/
+__pycache__/
+*.py[cod]
+.vscode/*
