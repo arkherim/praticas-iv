@@ -4,8 +4,9 @@
     const pageSize = 10;
     const pages = { home: 1, costs: 1, production: 1 };
     let properties = [];
-    let availableProperties = [];
     let currentUser = null;
+    let adminUsers = [];
+    let adminProperties = [];
     let selectedProperty = null;
     let monthlyData = [];
     let pendingUploadId = null;
@@ -24,7 +25,7 @@
       $('#login-form').classList.toggle('hidden', register);
       $('#register-form').classList.toggle('hidden', !register);
       $('#auth-switch').classList.toggle('hidden', register);
-      $('#auth-title').textContent = register ? 'Crie sua conta' : 'Bem-vindo ao LactoVision';
+      $('#auth-title').textContent = register ? 'Crie sua conta' : 'Bem-vindo ao LACTOVISÃO';
       $('#login-message').textContent = '';
     }
 
@@ -32,9 +33,19 @@
       currentUser = await api('/api/auth/me');
       $('#account-name').textContent = currentUser.name;
       $('#account-email').textContent = currentUser.email;
+      $('#admin-identity').textContent = `Conectado como ${currentUser.name} · ${currentUser.email}`;
+      $('#account-button').textContent = (currentUser.name.trim().match(/[\p{L}\p{N}]/u)?.[0] || 'U').toLocaleUpperCase('pt-BR');
+      $('#account-button').setAttribute('aria-label', `Minha conta: ${currentUser.name}`);
       $('#auth-gate').classList.add('hidden');
-      $('#property-gate').classList.remove('hidden');
+      $('#app').classList.add('hidden');
+      $('#property-gate').classList.add('hidden');
       await loadProperties(true);
+      if (location.pathname === '/admin') {
+        $('#property-gate').classList.add('hidden');
+        $('#app').classList.remove('hidden');
+        showView('admin');
+        await loadAdminPage();
+      }
     }
 
     $('#show-register').addEventListener('click', () => showAuthForm(true));
@@ -194,12 +205,18 @@
 
     function apiError(body, status) {
       const detail = body && typeof body === 'object' ? body.detail : null;
+      const validationMessage = Array.isArray(detail)
+        ? detail.map((item) => {
+          const location = Array.isArray(item.loc) ? item.loc.slice(1).join('.') : '';
+          return `${location ? `${location}: ` : ''}${item.msg || 'valor invalido'}`;
+        }).join(' ')
+        : null;
       const error = new Error(
         typeof detail === 'string'
           ? detail
           : detail && typeof detail.message === 'string'
             ? detail.message
-            : `Falha na requisicao (${status}).`
+            : (validationMessage || `Falha na requisicao (${status}).`)
       );
       if (detail && typeof detail === 'object') error.uploadId = detail.upload_id;
       error.status = status;
@@ -352,57 +369,34 @@
       if (kind === 'production') renderProduction();
     }
 
-    function fillPropertySelect() {
-      const select = $('#property-select');
-      select.replaceChildren(new Option('Selecione uma propriedade', ''));
-      for (const property of properties) {
-        const option = new Option(`${property.city} - ${property.state}`, property.id);
-        select.add(option);
-      }
-      select.disabled = properties.length < 2;
-      $('#owned-property-field').classList.toggle('hidden', properties.length < 2);
-      $('#enter-dashboard').classList.toggle('hidden', properties.length < 2);
-      $('#enter-dashboard').disabled = true;
-      $('#property-intro').textContent = properties.length > 1
-        ? 'Selecione uma propriedade para abrir o painel e registrar os dados.'
-        : properties.length === 1
-          ? 'Sua propriedade esta vinculada ao usuario.'
-          : 'Vincule uma propriedade disponivel ao seu usuario para continuar.';
-      setMessage(
-        $('#property-message'),
-        properties.length
-          ? properties.length > 1 ? 'A propriedade selecionada sera usada nos cadastros.' : 'Carregando sua propriedade...'
-          : 'Nenhuma propriedade vinculada ao usuario.'
-      );
-    }
-
     async function loadProperties(autoEnter = false) {
       try {
-        [properties, availableProperties] = await Promise.all([
-          api('/api/properties'), api('/api/properties/available')
-        ]);
-        fillPropertySelect();
-        const availableSelect = $('#available-property-select');
-        availableSelect.replaceChildren(new Option(
-          availableProperties.length ? 'Selecione uma propriedade' : 'Nenhuma propriedade disponivel', ''
-        ));
-        availableProperties.forEach((property) => availableSelect.add(new Option(`${property.city} - ${property.state}`, property.id)));
-        availableSelect.disabled = availableProperties.length === 0;
-        $('#link-property-panel').classList.toggle('hidden', availableProperties.length === 0);
-        $('#link-property').disabled = true;
+        properties = await api('/api/properties');
+        const switcher = $('#property-switcher');
+        switcher.replaceChildren();
+        properties.forEach((property) => switcher.add(new Option(`${property.city} - ${property.state}`, property.id)));
+        switcher.value = selectedProperty?.id || properties[0]?.id || '';
+        switcher.disabled = properties.length === 0;
+        const loginSelect = $('#login-property-select');
+        loginSelect.replaceChildren(new Option('Selecione uma propriedade', ''));
+        properties.forEach((property) => loginSelect.add(new Option(`${property.city} - ${property.state}`, property.id)));
+        const rememberedId = localStorage.getItem('lactovisao_property_id');
+        loginSelect.value = properties.some((item) => item.id === rememberedId) ? rememberedId : '';
+        $('#login-property-continue').disabled = !loginSelect.value;
         renderAccountProperties();
-        const accountSelect = $('#account-available-property');
-        accountSelect.replaceChildren(new Option(availableProperties.length ? 'Selecione uma propriedade' : 'Nenhuma propriedade disponivel', ''));
-        availableProperties.forEach((property) => accountSelect.add(new Option(`${property.city} - ${property.state}`, property.id)));
-        $('#account-add-property').classList.toggle('hidden', availableProperties.length === 0);
-        $('#account-link-property').disabled = true;
         if (autoEnter && properties.length === 1) {
-          setMessage($('#property-message'), 'Abrindo sua propriedade...');
           await enterDashboard(properties[0]);
+        } else if (autoEnter && properties.length > 1) {
+          $('#property-gate').classList.remove('hidden');
+        } else if (autoEnter) {
+          $('#app').classList.remove('hidden');
+          showView('account');
+          setMessage($('#account-properties-message'), 'Nenhuma propriedade vinculada. O vínculo deve ser feito na administração.');
         }
       } catch (error) {
-        $('#property-select').replaceChildren(new Option('Nao foi possivel carregar', ''));
-        setMessage($('#property-message'), error.message, true);
+        $('#app').classList.remove('hidden');
+        showView('account');
+        setMessage($('#account-properties-message'), error.message, true);
       }
     }
 
@@ -427,10 +421,59 @@
       }
     }
 
+    function renderAdminUserChecks(container, selected = []) {
+      container.replaceChildren();
+      if (!$('#admin-property-select').value) { container.textContent = 'Selecione uma propriedade primeiro.'; return; }
+      if (!adminUsers.length) { container.textContent = 'Nenhum usuario cadastrado.'; return; }
+      for (const user of adminUsers) {
+        const label = document.createElement('label'); label.className = 'admin-user-option';
+        const input = document.createElement('input'); input.type = 'checkbox'; input.value = user.id; input.checked = selected.includes(user.id);
+        input.addEventListener('change', updateAdminUserSummary);
+        const text = document.createElement('span'); text.textContent = `${user.name} (${user.email})`;
+        label.append(input, text); container.append(label);
+      }
+      updateAdminUserSummary();
+    }
+
+    function checkedAdminUserIds(container) {
+      return Array.from(container.querySelectorAll('input:checked'), (input) => input.value);
+    }
+
+    async function loadAdminPage() {
+      try {
+        [adminUsers, adminProperties] = await Promise.all([
+          api('/api/admin/users'), api('/api/admin/properties')
+        ]);
+        const select = $('#admin-property-select');
+        const previousId = select.value;
+        select.replaceChildren(new Option('Selecione uma propriedade', ''));
+        adminProperties.forEach((property) => select.add(new Option(`${property.city} - ${property.state} · ${property.address}`, property.id)));
+        select.value = adminProperties.some((property) => property.id === previousId) ? previousId : '';
+        renderSelectedAdminPropertyUsers();
+      } catch (error) { setMessage($('#admin-message'), error.message, true); }
+    }
+
+    function updateAdminUserSummary() {
+      const count = checkedAdminUserIds($('#admin-user-options')).length;
+      $('#admin-user-summary').textContent = count ? `${count} usuario(s) selecionado(s)` : 'Selecione os usuarios';
+    }
+
+    function renderSelectedAdminPropertyUsers() {
+      const property = adminProperties.find((item) => item.id === $('#admin-property-select').value);
+      $('#admin-user-dropdown').classList.toggle('disabled', !property);
+      $('#admin-user-dropdown').open = false;
+      $('#save-property-users').disabled = !property;
+      renderAdminUserChecks($('#admin-user-options'), property?.user_ids || []);
+      if (!property) $('#admin-user-summary').textContent = 'Selecione uma propriedade primeiro';
+    }
+
     async function enterDashboard(propertyOverride = null) {
-      const property = propertyOverride || properties.find((item) => item.id === $('#property-select').value);
+      const property = propertyOverride;
       if (!property) return;
       selectedProperty = property;
+      localStorage.setItem('lactovisao_property_id', property.id);
+      $('#property-switcher').value = property.id;
+      $('#property-gate').classList.add('hidden');
       renderAccountProperties();
       showView('home');
       monthlyData = [];
@@ -444,7 +487,6 @@
       $('#production-form').reset();
       $('#cost-message').textContent = '';
       $('#production-message').textContent = '';
-      $('#property-gate').classList.add('hidden');
       $('#app').classList.remove('hidden');
       $('#property-heading').textContent = `${property.city} - ${property.state}`;
       $('#property-id').textContent = `ID da propriedade: ${property.id}`;
@@ -761,40 +803,6 @@
       }
     }
 
-    $('#property-select').addEventListener('change', (event) => {
-      $('#enter-dashboard').disabled = !event.currentTarget.value;
-    });
-    $('#available-property-select').addEventListener('change', (event) => {
-      $('#link-property').disabled = !event.currentTarget.value;
-    });
-    $('#link-property').addEventListener('click', async () => {
-      const propertyId = $('#available-property-select').value;
-      if (!propertyId) return;
-      $('#link-property').disabled = true;
-      try {
-        await api(`/api/properties/${propertyId}/link`, { method: 'POST' });
-        await loadProperties(true);
-      } catch (error) {
-        setMessage($('#property-message'), error.message, true);
-        $('#link-property').disabled = false;
-      }
-    });
-    $('#account-available-property').addEventListener('change', (event) => {
-      $('#account-link-property').disabled = !event.currentTarget.value;
-    });
-    $('#account-link-property').addEventListener('click', async () => {
-      const propertyId = $('#account-available-property').value;
-      if (!propertyId) return;
-      $('#account-link-property').disabled = true;
-      try {
-        await api(`/api/properties/${propertyId}/link`, { method: 'POST' });
-        await loadProperties(false);
-        setMessage($('#account-properties-message'), 'Propriedade vinculada a sua conta.');
-      } catch (error) {
-        setMessage($('#account-properties-message'), error.message, true);
-        $('#account-link-property').disabled = false;
-      }
-    });
     $('#change-password-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -816,25 +824,62 @@
       try { await authRequest('/api/auth/logout', {}); } catch (_) { /* limpa a interface mesmo se a sessao expirou */ }
       currentUser = null; selectedProperty = null; properties = []; monthlyData = [];
       $('#app').classList.add('hidden');
-      $('#property-gate').classList.add('hidden');
       $('#auth-gate').classList.remove('hidden');
       showAuthForm(false);
     });
-    $('#enter-dashboard').addEventListener('click', enterDashboard);
-    $('#change-property').addEventListener('click', () => {
-      selectedProperty = null;
-      monthlyData = [];
-      pendingUploadId = null;
-      $('#upload-retry').classList.add('hidden');
-      $('#app').classList.add('hidden');
-      $('#property-gate').classList.remove('hidden');
-      loadProperties(false);
+    $('#account-button').addEventListener('click', () => showView('account'));
+    $('#login-property-select').addEventListener('change', (event) => {
+      $('#login-property-continue').disabled = !event.currentTarget.value;
+    });
+    $('#login-property-continue').addEventListener('click', () => {
+      const property = properties.find((item) => item.id === $('#login-property-select').value);
+      if (property) enterDashboard(property);
+    });
+    $('#property-switcher').addEventListener('change', (event) => {
+      const property = properties.find((item) => item.id === event.currentTarget.value);
+      if (property) enterDashboard(property);
     });
     document.querySelectorAll('nav [data-view]').forEach((button) => {
       button.addEventListener('click', () => showView(button.dataset.view));
     });
     document.querySelectorAll('[data-open-view]').forEach((button) => {
-      button.addEventListener('click', () => showView(button.dataset.openView));
+      button.addEventListener('click', () => {
+        showView(button.dataset.openView);
+        if (button.dataset.openView === 'admin') loadAdminPage();
+      });
+    });
+    $('#admin-property-select').addEventListener('change', renderSelectedAdminPropertyUsers);
+    $('#save-property-users').addEventListener('click', async () => {
+      const propertyId = $('#admin-property-select').value;
+      if (!propertyId) return;
+      const button = $('#save-property-users'); button.disabled = true;
+      try {
+        await api(`/api/admin/properties/${propertyId}/users`, {
+          method: 'PUT', body: JSON.stringify({ user_ids: checkedAdminUserIds($('#admin-user-options')) })
+        });
+        setMessage($('#admin-message'), 'Vinculos atualizados.');
+        await loadAdminPage();
+      } catch (error) { setMessage($('#admin-message'), error.message, true); }
+      finally { button.disabled = !$('#admin-property-select').value; }
+    });
+    $('#create-property-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const values = Object.fromEntries(new FormData(form));
+      try {
+        const result = await api('/api/admin/properties', {
+          method: 'POST', body: JSON.stringify({
+            address: values.address, city: values.city, state: values.state,
+            cows: Number(values.cows), user_ids: []
+          })
+        });
+        form.reset(); $('#property-cows').value = '0';
+        setMessage($('#create-message'), result.message);
+        await loadAdminPage();
+        $('#admin-property-select').value = result.id;
+        renderSelectedAdminPropertyUsers();
+        await loadProperties(false);
+      } catch (error) { setMessage($('#create-message'), error.message, true); }
     });
     $('#cost-form').addEventListener('submit', saveCosts);
     $('#production-form').addEventListener('submit', saveProduction);
@@ -853,7 +898,6 @@
     });
 
     setupDateSelectors();
-    $('#property-gate').classList.add('hidden');
     $('#app').classList.add('hidden');
     fetch('/api/auth/me', { credentials: 'same-origin' })
       .then((response) => { if (response.ok) return startDashboard(); })

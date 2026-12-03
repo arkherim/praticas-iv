@@ -48,11 +48,12 @@ async def lifespan(_: FastAPI):
     apply_schema(get_engine(), ROOT_DIR / "migrations" / "002_create_usuarios.sql")
     apply_schema(get_engine(), ROOT_DIR / "migrations" / "003_link_usuarios_propriedades.sql")
     apply_schema(get_engine(), ROOT_DIR / "migrations" / "004_allow_shared_properties.sql")
+    apply_schema(get_engine(), ROOT_DIR / "migrations" / "006_remove_admin_role.sql")
     yield
     dispose_engine()
 
 
-app = FastAPI(title="LactoVisao API", lifespan=lifespan)
+app = FastAPI(title="LACTOVISÃO API", lifespan=lifespan)
 app.mount("/assets", StaticFiles(directory=WEB_DIR), name="assets")
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
@@ -99,6 +100,18 @@ class LoginInput(BaseModel):
 class ChangePasswordInput(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class AdminPropertyInput(BaseModel):
+    address: str = Field(min_length=1, max_length=500)
+    city: str = Field(min_length=1, max_length=200)
+    state: str = Field(min_length=1, max_length=100)
+    cows: int = Field(ge=0)
+    user_ids: list[UUID] = Field(default_factory=list)
+
+
+class AdminPropertyUsersInput(BaseModel):
+    user_ids: list[UUID]
 
 
 def _password_hash(password: str) -> str:
@@ -456,12 +469,12 @@ def login(data: LoginInput, response: Response) -> dict[str, str]:
 
 
 @app.get("/api/auth/me")
-def current_user(lactovision_session: Annotated[str | None, Cookie()] = None) -> dict[str, str]:
+def current_user(lactovision_session: Annotated[str | None, Cookie()] = None) -> dict[str, object]:
     user_id = _authenticated_user(lactovision_session)
     with get_engine().connect() as connection:
         user = connection.execute(text("SELECT id_usuario, nome, email FROM usuario WHERE id_usuario = :id"), {"id": user_id}).mappings().one_or_none()
-    if user is None:
-        raise HTTPException(status_code=401, detail="Usuario nao encontrado.")
+        if user is None:
+            raise HTTPException(status_code=401, detail="Usuario nao encontrado.")
     return {"id": str(user["id_usuario"]), "name": user["nome"], "email": user["email"]}
 
 
@@ -490,6 +503,100 @@ def change_password(
             "id": user_id, "password": _password_hash(data.new_password),
         })
     return {"message": "Senha alterada com sucesso."}
+
+
+def _replace_property_users(connection: Connection, property_id: UUID, user_ids: list[UUID]) -> None:
+    unique_ids = list(dict.fromkeys(user_ids))
+    bind_ids = text("SELECT id_usuario FROM usuario WHERE id_usuario = :id").bindparams(
+        bindparam("id", type_=Uuid(as_uuid=True))
+    )
+    for user_id in unique_ids:
+        if connection.execute(bind_ids, {"id": user_id}).scalar_one_or_none() is None:
+            raise HTTPException(status_code=422, detail=f"Usuario {user_id} nao encontrado.")
+    delete_links = text("DELETE FROM usuario_propriedade WHERE id_propriedade = :id").bindparams(
+        bindparam("id", type_=Uuid(as_uuid=True))
+    )
+    connection.execute(delete_links, {"id": property_id})
+    insert_link = text("""
+        INSERT INTO usuario_propriedade (id_usuario, id_propriedade)
+        VALUES (:user_id, :property_id)
+        ON CONFLICT (id_usuario, id_propriedade) DO NOTHING
+    """).bindparams(
+        bindparam("user_id", type_=Uuid(as_uuid=True)),
+        bindparam("property_id", type_=Uuid(as_uuid=True)),
+    )
+    for user_id in unique_ids:
+        connection.execute(insert_link, {"user_id": user_id, "property_id": property_id})
+
+
+@app.get("/api/admin/users")
+def admin_users(lactovision_session: Annotated[str | None, Cookie()] = None) -> list[dict[str, str]]:
+    _authenticated_user(lactovision_session)
+    with get_engine().connect() as connection:
+        rows = connection.execute(text("""
+            SELECT id_usuario, nome, email FROM usuario ORDER BY nome, email
+        """)).mappings()
+        return [{"id": str(row["id_usuario"]), "name": row["nome"], "email": row["email"]} for row in rows]
+
+
+@app.get("/api/admin/properties")
+def admin_properties(lactovision_session: Annotated[str | None, Cookie()] = None) -> list[dict[str, object]]:
+    _authenticated_user(lactovision_session)
+    with get_engine().connect() as connection:
+        rows = connection.execute(text("""
+            SELECT p.id_propriedade, p.endereco, p.cidade, p.estado, p.qtd_vacas,
+                   up.id_usuario
+            FROM propriedade p
+            LEFT JOIN usuario_propriedade up ON up.id_propriedade = p.id_propriedade
+            ORDER BY p.cidade, p.estado, p.id_propriedade
+        """)).mappings()
+        result: dict[str, dict[str, object]] = {}
+        for row in rows:
+            property_id = str(row["id_propriedade"])
+            if property_id not in result:
+                result[property_id] = {
+                    "id": property_id, "address": row["endereco"], "city": row["cidade"],
+                    "state": row["estado"], "cows": row["qtd_vacas"], "user_ids": [],
+                }
+            if row["id_usuario"] is not None:
+                result[property_id]["user_ids"].append(str(row["id_usuario"]))
+        return list(result.values())
+
+
+@app.post("/api/admin/properties", status_code=201)
+def admin_create_property(
+    data: AdminPropertyInput,
+    lactovision_session: Annotated[str | None, Cookie()] = None,
+) -> dict[str, str]:
+    _authenticated_user(lactovision_session)
+    with get_engine().begin() as connection:
+        property_id = connection.execute(text("""
+            INSERT INTO propriedade (endereco, cidade, estado, qtd_vacas)
+            VALUES (:address, :city, :state, :cows)
+            RETURNING id_propriedade
+        """), {
+            "address": data.address.strip(), "city": data.city.strip(),
+            "state": data.state.strip(), "cows": data.cows,
+        }).scalar_one()
+        _replace_property_users(connection, UUID(str(property_id)), data.user_ids)
+    return {"id": str(property_id), "message": "Propriedade cadastrada."}
+
+
+@app.put("/api/admin/properties/{property_id}/users")
+def admin_set_property_users(
+    property_id: UUID,
+    data: AdminPropertyUsersInput,
+    lactovision_session: Annotated[str | None, Cookie()] = None,
+) -> dict[str, object]:
+    _authenticated_user(lactovision_session)
+    with get_engine().begin() as connection:
+        exists = connection.execute(text("""
+            SELECT 1 FROM propriedade WHERE id_propriedade = :id
+        """).bindparams(bindparam("id", type_=Uuid(as_uuid=True))), {"id": property_id}).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Propriedade nao encontrada.")
+        _replace_property_users(connection, property_id, data.user_ids)
+    return {"id": str(property_id), "user_ids": [str(user_id) for user_id in dict.fromkeys(data.user_ids)]}
 
 
 @app.get("/api/properties")
@@ -620,58 +727,6 @@ def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, 
         },
         "months": months,
     }
-
-
-@app.get("/api/properties/available")
-def list_available_properties(
-    lactovision_session: Annotated[str | None, Cookie()] = None,
-) -> list[dict[str, object]]:
-    _authenticated_user(lactovision_session)
-    with get_engine().connect() as connection:
-        rows = connection.execute(text("""
-            SELECT p.id_propriedade, p.cidade, p.estado, p.endereco
-            FROM propriedade p
-            WHERE NOT EXISTS (
-                SELECT 1 FROM usuario_propriedade up
-                WHERE up.id_propriedade = p.id_propriedade
-            )
-            ORDER BY p.cidade, p.estado, p.id_propriedade
-        """)).mappings()
-        return [{
-            "id": _property_id_text(row["id_propriedade"]),
-            "city": row["cidade"], "state": row["estado"], "address": row["endereco"],
-        } for row in rows]
-
-
-@app.post("/api/properties/{property_id}/link", status_code=201)
-def link_property(
-    property_id: UUID,
-    lactovision_session: Annotated[str | None, Cookie()] = None,
-) -> dict[str, str]:
-    user_id = _authenticated_user(lactovision_session)
-    with get_engine().begin() as connection:
-        linked = connection.execute(text("""
-            INSERT INTO usuario_propriedade (id_usuario, id_propriedade)
-            SELECT :user_id, p.id_propriedade
-            FROM propriedade p
-            WHERE p.id_propriedade = :property_id
-              AND NOT EXISTS (
-                SELECT 1 FROM usuario_propriedade up
-                WHERE up.id_propriedade = p.id_propriedade
-              )
-            ON CONFLICT (id_usuario, id_propriedade) DO NOTHING
-            RETURNING id_propriedade
-        """).bindparams(
-            bindparam("user_id", type_=Uuid(as_uuid=True)),
-            bindparam("property_id", type_=Uuid(as_uuid=True)),
-        ), {"user_id": user_id, "property_id": property_id}).scalar_one_or_none()
-        if linked is None:
-            exists = connection.execute(text("SELECT 1 FROM propriedade WHERE id_propriedade = :id"), {"id": property_id}).scalar_one_or_none()
-            if exists is None:
-                raise HTTPException(status_code=404, detail="Propriedade nao encontrada.")
-            raise HTTPException(status_code=409, detail="Esta propriedade ja esta vinculada a outro usuario.")
-        property_row = connection.execute(text("SELECT cidade, estado FROM propriedade WHERE id_propriedade = :id"), {"id": property_id}).mappings().one()
-    return {"id": str(linked), "city": property_row["cidade"], "state": property_row["estado"]}
 
 
 @app.put("/api/properties/{property_id}/production/{year}/{month}")
@@ -891,6 +946,11 @@ def retry_upload(
 @app.get("/", include_in_schema=False)
 @app.get("/index.html", include_in_schema=False)
 def dashboard_page() -> FileResponse:
+    return FileResponse(WEB_DIR / "index.html", media_type="text/html")
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_page() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html", media_type="text/html")
 
 

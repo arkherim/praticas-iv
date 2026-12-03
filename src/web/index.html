@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f6f2">
-  <title>LactoVision</title>
+  <title>LACTOVISÃO</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
   <link rel="stylesheet" href="/assets/styles.css">
   <script src="/assets/app.js" defer></script>
@@ -13,7 +13,7 @@
   <section id="auth-gate" class="gate auth-gate" aria-labelledby="auth-title">
     <div class="brand-mark" aria-hidden="true">LV</div>
     <p class="eyebrow">GESTAO LEITEIRA</p>
-    <h1 id="auth-title">Bem-vindo ao LactoVision</h1>
+    <h1 id="auth-title">Bem-vindo ao LACTOVISÃO</h1>
     <p class="muted auth-description">Acesse sua conta para acompanhar sua propriedade.</p>
     <form id="login-form" class="auth-form">
       <div class="field"><label for="login-email">E-mail</label><input id="login-email" name="email" type="email" autocomplete="email" placeholder="voce@exemplo.com" required></div>
@@ -30,37 +30,24 @@
       <button id="show-login" type="button" class="link-button">Ja tenho uma conta</button>
     </form>
   </section>
-  <section id="property-gate" class="gate" aria-labelledby="gate-title">
-    <h1 id="gate-title">LactoVision</h1>
-    <p id="property-intro" class="muted">Selecione a propriedade para abrir o painel e registrar os dados.</p>
-    <div id="owned-property-field" class="field">
-      <label for="property-select">Propriedade</label>
-      <select id="property-select" disabled>
-        <option value="">Carregando propriedades...</option>
-      </select>
+  <section id="property-gate" class="gate hidden" aria-labelledby="property-gate-title">
+    <h1 id="property-gate-title">LACTOVISÃO</h1>
+    <p class="muted">Selecione a propriedade para abrir o painel.</p>
+    <div class="field">
+      <label for="login-property-select">Propriedade</label>
+      <select id="login-property-select"></select>
     </div>
-    <button id="enter-dashboard" class="btn" type="button" disabled style="width:100%;margin-top:14px">
-      Continuar
-    </button>
-    <div id="link-property-panel" class="link-property-panel">
-      <h3>Vincular outra propriedade</h3>
-      <p class="muted">Adicione ao seu usuario uma propriedade ainda sem vinculo.</p>
-      <label for="available-property-select">Propriedades disponiveis</label>
-      <select id="available-property-select" disabled><option value="">Carregando...</option></select>
-      <button id="link-property" class="btn secondary" type="button" disabled style="width:100%;margin-top:10px">Vincular propriedade</button>
-    </div>
-    <p id="property-message" class="message" role="status" aria-live="polite"></p>
+    <button id="login-property-continue" class="btn" type="button" style="width:100%;margin-top:14px">Continuar</button>
+    <p id="login-property-message" class="message" role="status" aria-live="polite"></p>
   </section>
-
   <div id="app" class="shell hidden">
     <nav aria-label="Navegacao principal">
-      <h1>LactoVision</h1>
+      <h1>LACTOVISÃO</h1>
       <button class="active" type="button" data-view="home">Home</button>
       <button type="button" data-view="analytics">Analise (EDA)</button>
       <button type="button" data-view="costs">Cadastro de custos</button>
       <button type="button" data-view="production">Cadastro de producao</button>
       <button type="button" data-view="uploads">Upload de arquivos</button>
-      <button type="button" data-view="account">Minha conta</button>
     </nav>
     <main>
       <header class="topbar">
@@ -68,7 +55,13 @@
           <h1 id="property-heading">Visao geral</h1>
           <span id="property-id" class="property-id"></span>
         </div>
-        <button id="change-property" class="btn secondary" type="button">Trocar propriedade</button>
+        <div class="topbar-actions">
+          <label class="sr-only" for="property-switcher">Trocar propriedade</label>
+          <select id="property-switcher" class="property-switcher" aria-label="Trocar propriedade" disabled>
+            <option value="">Carregando propriedades...</option>
+          </select>
+          <button id="account-button" class="account-button" type="button" aria-label="Minha conta" title="Minha conta">U</button>
+        </div>
       </header>
 
       <section id="home" class="view active" aria-labelledby="home-title">
@@ -193,19 +186,15 @@
       </section>
 
       <section id="account" class="view" aria-labelledby="account-title">
-        <h2 id="account-title">Minha conta</h2>
+        <h2 id="account-title" tabindex="-1">Minha conta</h2>
         <article class="card account-profile">
           <div class="account-avatar" aria-hidden="true">LV</div>
           <div><h3 id="account-name">Usuario</h3><p id="account-email" class="muted"></p></div>
         </article>
         <article class="card account-section">
           <h3>Minhas propriedades</h3>
-          <p class="muted">Propriedades vinculadas ao seu usuario. Selecione uma para abrir o painel.</p>
+          <p class="muted">Propriedades vinculadas ao seu usuario. Selecione uma para abrir ou trocar a propriedade do painel.</p>
           <div id="account-properties" class="account-properties"></div>
-          <div id="account-add-property" class="account-add-property hidden">
-            <label for="account-available-property">Vincular outra propriedade</label>
-            <div class="account-add-row"><select id="account-available-property"></select><button id="account-link-property" class="btn secondary" type="button" disabled>Vincular</button></div>
-          </div>
           <p id="account-properties-message" class="message" role="status" aria-live="polite"></p>
         </article>
         <article class="card account-section">
@@ -219,6 +208,38 @@
           <p id="password-message" class="message" role="status" aria-live="polite"></p>
         </article>
         <button id="logout-button" class="btn secondary" type="button">Sair da conta</button>
+        <button id="admin-link" class="btn" type="button" data-open-view="admin">Acessar administracao</button>
+      </section>
+
+      <section id="admin" class="view" aria-labelledby="admin-title">
+        <header class="topbar">
+          <div><p class="eyebrow">LACTOVISÃO</p><h2 id="admin-title">Administração</h2><p id="admin-identity" class="muted"></p></div>
+          <button class="btn secondary" type="button" data-open-view="account">Voltar a minha conta</button>
+        </header>
+        <article class="card admin-card">
+          <h3>Cadastrar propriedade</h3>
+          <form id="create-property-form" class="form-grid">
+            <div class="field"><label for="property-address">Endereço</label><input id="property-address" name="address" required maxlength="500"></div>
+            <div class="field"><label for="property-city">Cidade</label><input id="property-city" name="city" required maxlength="200"></div>
+            <div class="field"><label for="property-state">Estado</label><input id="property-state" name="state" required maxlength="100"></div>
+            <div class="field"><label for="property-cows">Quantidade de vacas</label><input id="property-cows" name="cows" type="number" min="0" step="1" value="0" required></div>
+            <div class="form-actions"><button class="btn" type="submit">Cadastrar propriedade</button></div>
+          </form>
+          <p id="create-message" class="message" role="status" aria-live="polite"></p>
+        </article>
+        <section class="admin-existing">
+          <article class="card admin-card">
+            <h3>Vincular usuários a uma propriedade</h3>
+            <p class="muted">Selecione uma propriedade e os usuários que terão acesso a ela.</p>
+            <div class="field"><label for="admin-property-select">Propriedade</label><select id="admin-property-select"><option value="">Selecione uma propriedade</option></select></div>
+            <div class="field admin-user-picker-field"><label>Usuários</label><details id="admin-user-dropdown" class="admin-user-dropdown">
+              <summary id="admin-user-summary">Selecione uma propriedade primeiro</summary>
+              <div id="admin-user-options" class="admin-users"></div>
+            </details></div>
+            <button id="save-property-users" class="btn" type="button" disabled>Salvar vínculos</button>
+            <p id="admin-message" class="message" role="status" aria-live="polite"></p>
+          </article>
+        </section>
       </section>
     </main>
   </div>

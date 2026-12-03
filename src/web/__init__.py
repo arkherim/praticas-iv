@@ -1,1 +1,1 @@
-"""Interface web do LactoVision."""
+"""Interface web do LACTOVISÃO."""

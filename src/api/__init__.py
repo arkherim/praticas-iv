@@ -1,1 +1,1 @@
-"""API REST do LactoVision."""
+"""API REST do LACTOVISÃO."""

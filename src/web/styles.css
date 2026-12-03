@@ -124,6 +124,13 @@
       gap: 16px;
       margin-bottom: 24px;
     }
+    .topbar-actions { display:flex; align-items:center; gap:10px; }
+    .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+    .property-switcher { width:min(300px,34vw); min-height:42px; padding:8px 32px 8px 12px; background:var(--card); }
+    .property-switcher:disabled { opacity:.8; }
+    .account-button { display:grid; place-items:center; width:42px; height:42px; flex:0 0 42px; padding:0; color:#fff; background:var(--primary); border:0; border-radius:50%; font-size:17px; font-weight:700; cursor:pointer; }
+    .account-button:hover { filter:brightness(.92); }
+    .account-button:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
     .property-id {
       display: block;
       margin-top: 4px;
@@ -187,9 +194,6 @@
     .upload-logs li { padding: 3px 0; }
     .form-card { margin-bottom: 16px; }
     .form-actions { display: flex; align-items: end; }
-    .link-property-panel { margin-top:22px; padding-top:18px; border-top:1px solid var(--border); }
-    .link-property-panel h3 { margin-bottom:5px; }
-    .link-property-panel p { margin-bottom:12px; font-size:14px; }
     .account-profile { display:flex; align-items:center; gap:14px; margin-bottom:14px; }
     .account-avatar { display:grid; place-items:center; width:52px; height:52px; flex:0 0 52px; color:#fff; background:var(--primary); border-radius:50%; font-weight:750; }
     .account-profile h3,.account-profile p { margin:0; }
@@ -198,9 +202,21 @@
     .account-properties { display:grid; gap:8px; }
     .account-property { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px; border:1px solid var(--border); border-radius:8px; }
     .account-property p { margin:3px 0 0; color:var(--muted); font-size:13px; }
-    .account-add-property { margin-top:18px; padding-top:16px; border-top:1px solid var(--border); }
-    .account-add-row { display:flex; gap:10px; }
     .account-password-form { align-items:end; }
+    .admin-main { width:min(1050px,100%); margin:0 auto; padding:28px 24px 48px; }
+    .admin-card { margin-bottom:28px; }
+    .admin-card h2,.admin-existing h2 { margin-bottom:8px; }
+    .admin-users-field { min-width:0; margin:0; padding:10px 12px 12px; border:1px solid var(--border); border-radius:8px; }
+    .admin-users-field legend { padding:0 5px; color:var(--muted); font-size:14px; }
+    .admin-users { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; max-height:200px; overflow:auto; }
+    .admin-user-option { display:flex; align-items:center; gap:8px; margin:0; padding:7px; border-radius:6px; cursor:pointer; }
+    .admin-user-option input { width:auto; min-height:0; accent-color:var(--primary); }
+    .admin-user-picker-field { margin:16px 0; }
+    .admin-user-dropdown { position:relative; }
+    .admin-user-dropdown summary { min-height:42px; padding:9px 12px; overflow:hidden; color:var(--text); background:var(--card); border:1px solid var(--border); border-radius:8px; cursor:pointer; text-overflow:ellipsis; white-space:nowrap; }
+    .admin-user-dropdown.disabled summary { opacity:.6; cursor:not-allowed; }
+    .admin-user-dropdown.disabled { pointer-events:none; }
+    .admin-user-dropdown .admin-users { position:absolute; z-index:5; top:calc(100% + 4px); left:0; right:0; max-height:260px; padding:10px; overflow-y:auto; background:var(--card); border:1px solid var(--border); border-radius:8px; box-shadow:0 10px 24px #0002; }
 
     @media (max-width: 740px) {
       .chart-grid { grid-template-columns:1fr; }
@@ -219,8 +235,8 @@
       nav button { width: auto; flex: 0 0 auto; white-space: nowrap; }
       main { padding: 16px; }
       .topbar { align-items: flex-start; }
-      .topbar .btn { flex: 0 0 auto; }
+      .topbar-actions .btn { flex: 0 0 auto; }
+      .property-switcher { width:min(230px,56vw); }
       .account-property { align-items:flex-start; }
-      .account-add-row { flex-direction:column; }
     }
   
