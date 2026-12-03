@@ -1,6 +1,8 @@
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 import pandas as pd
 from sqlalchemy.engine import Engine
@@ -21,6 +23,44 @@ from .transform import (
 )
 
 logger = logging.getLogger(__name__)
+ProgressCallback = Callable[[int, str], None]
+
+
+@dataclass(frozen=True, slots=True)
+class ETLResult:
+    production_rows_read: int = 0
+    cost_rows_read: int = 0
+    cepea_rows_read: int = 0
+    production_rows_written: int = 0
+    price_rows_written: int = 0
+    cost_rows_written: int = 0
+    cepea_rows_inserted: int = 0
+
+    @property
+    def total_rows_read(self) -> int:
+        return (
+            self.production_rows_read
+            + self.cost_rows_read
+            + self.cepea_rows_read
+        )
+
+    @property
+    def total_database_rows_written(self) -> int:
+        return (
+            self.production_rows_written
+            + self.price_rows_written
+            + self.cost_rows_written
+            + self.cepea_rows_inserted
+        )
+
+
+def _report_progress(
+    callback: ProgressCallback | None,
+    progress: int,
+    message: str,
+) -> None:
+    if callback:
+        callback(progress, message)
 
 
 def _find_cepea_files(data_dir: Path) -> list[Path]:
@@ -65,167 +105,140 @@ def _delete_processed_files(paths: list[Path]) -> None:
         path.unlink(missing_ok=True)
 
 
-def run_etl(data_dir: Path, engine: Engine) -> int:
+def run_etl(
+    data_dir: Path,
+    engine: Engine,
+    expected_property_id: str | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> ETLResult:
     logger.info("========== INÍCIO DO ETL ==========")
-    logger.info("[1/5] Lendo as entradas do produtor e de custos.")
-    property_id, lacto_raw, producer_file = read_produtor_input(data_dir)
-    cost_property_id, costs_raw, costs_file = read_costs_input(data_dir)
-    if cost_property_id != property_id:
-        raise ValueError(
-            "Os arquivos Entrada_Produtor.xls e Custos_Produtor.xls "
-            "informam IDs de propriedade diferentes."
-        )
-    lacto = transform_lactovision(lacto_raw)
-    costs = transform_costs(costs_raw)
-    logger.info("[2/5] Consultando estado da propriedade %s.", property_id)
-    property_state = read_property_state(engine, property_id)
+    _report_progress(progress_callback, 5, "Verificando os arquivos para importar.")
+    producer_input = data_dir / "Entrada_Produtor.xls"
+    costs_input = data_dir / "Custos_Produtor.xls"
+    has_production = producer_input.is_file()
+    has_costs = costs_input.is_file()
     cepea_files = [
         path for path in _find_cepea_files(data_dir)
         if _wait_until_file_is_stable(path)
     ]
-    logger.info("[3/5] Lendo arquivos CEPEA e dados já armazenados.")
-    cepea_lidos, novos_dados_cepea = _read_cepea_files(cepea_files)
-    novos_precos_cepea = load_cepea_data(engine, novos_dados_cepea)
-    cepea = read_cepea_data(engine)
-    monthly = build_monthly_dataset(lacto, cepea, property_state)
-    missing_prices = monthly[["preco_cepea_estado", "preco_cepea_brasil"]].isna()
-    if missing_prices.any().any():
-        months = []
-        missing_rows = monthly.loc[missing_prices.any(axis=1)]
-        for row in missing_rows.itertuples(index=False):
-            missing = []
-            if pd.isna(row.preco_cepea_estado):
-                missing.append(f"UF {property_state}")
-            if pd.isna(row.preco_cepea_brasil):
-                missing.append("Brasil")
-            months.append(f"{row.ano}-{row.mes:02d} ({', '.join(missing)})")
-        logger.warning(
-            "Preços CEPEA indisponíveis para a propriedade %s: %s. "
-            "Valores já salvos serão preservados; novos registros terão NULL.",
-            property_id,
-            ", ".join(months),
+    if not has_production and not has_costs and not cepea_files:
+        logger.info("Nenhum arquivo de importação encontrado.")
+        return ETLResult()
+
+    property_id: str | None = None
+    property_state: str | None = None
+    lacto_raw = pd.DataFrame()
+    lacto = pd.DataFrame()
+    costs_raw = pd.DataFrame()
+    costs = pd.DataFrame()
+
+    if has_production:
+        _report_progress(progress_callback, 12, "Lendo o arquivo de produção.")
+        property_id, lacto_raw, _ = read_produtor_input(data_dir)
+        if expected_property_id and property_id != expected_property_id:
+            raise ValueError(
+                "O arquivo de producao nao pertence a propriedade selecionada."
+            )
+        lacto = transform_lactovision(lacto_raw)
+
+    if has_costs:
+        _report_progress(progress_callback, 30, "Lendo o arquivo de custos.")
+        cost_property_id, costs_raw, _ = read_costs_input(data_dir)
+        if expected_property_id and cost_property_id != expected_property_id:
+            raise ValueError(
+                "O arquivo de custos nao pertence a propriedade selecionada."
+            )
+        if property_id and cost_property_id != property_id:
+            raise ValueError(
+                "Os arquivos de producao e custos informam IDs de propriedade diferentes."
+            )
+        property_id = property_id or cost_property_id
+        costs = transform_costs(costs_raw)
+
+    if property_id:
+        _report_progress(progress_callback, 40, "Validando a propriedade.")
+        property_state = read_property_state(engine, property_id)
+
+    cepea_rows_read = 0
+    cepea_data = pd.DataFrame(columns=["ano", "mes", "estado", "preco_medio"])
+    if cepea_files:
+        _report_progress(progress_callback, 48, "Lendo e validando arquivos CEPEA.")
+        cepea_rows_read, cepea_data = _read_cepea_files(cepea_files)
+
+    cepea_rows_inserted = 0
+    if cepea_files or has_production:
+        _report_progress(progress_callback, 58, "Gravando novos preços CEPEA.")
+        cepea_rows_inserted = load_cepea_data(engine, cepea_data)
+
+    production_rows_written = 0
+    price_rows_written = 0
+    if has_production:
+        logger.info("Consultando preços CEPEA para a propriedade %s.", property_id)
+        _report_progress(progress_callback, 68, "Preparando os registros de produção.")
+        cepea = read_cepea_data(engine)
+        monthly = build_monthly_dataset(lacto, cepea, property_state or "")
+        missing_prices = monthly[["preco_cepea_estado", "preco_cepea_brasil"]].isna()
+        if missing_prices.any().any():
+            months = []
+            missing_rows = monthly.loc[missing_prices.any(axis=1)]
+            for row in missing_rows.itertuples(index=False):
+                missing = []
+                if pd.isna(row.preco_cepea_estado):
+                    missing.append(f"UF {property_state}")
+                if pd.isna(row.preco_cepea_brasil):
+                    missing.append("Brasil")
+                months.append(f"{row.ano}-{row.mes:02d} ({', '.join(missing)})")
+            logger.warning(
+                "Preços CEPEA indisponíveis para a propriedade %s: %s. "
+                "Valores já salvos serão preservados; novos registros terão NULL.",
+                property_id,
+                ", ".join(months),
+            )
+        _report_progress(progress_callback, 76, "Gravando produção e preços no banco.")
+        production_rows_written, price_rows_written = load_monthly_data(
+            engine, monthly, property_id or ""
         )
 
-    logger.info("[4/5] Gravando produção e preços no banco.")
-    producao_gravada, precos_gravados = load_monthly_data(
-        engine, monthly, property_id
-    )
-    logger.info("[5/5] Gravando custos no banco.")
-    custos_gravados = load_cost_data(engine, costs, property_id)
+    cost_rows_written = 0
+    if has_costs:
+        _report_progress(progress_callback, 84, "Gravando custos no banco.")
+        cost_rows_written = load_cost_data(engine, costs, property_id or "")
 
+    _report_progress(progress_callback, 94, "Removendo os arquivos processados com sucesso.")
     _delete_processed_files(cepea_files)
-    _delete_processed_files([producer_file, costs_file])
+    files_to_delete = []
+    if has_production:
+        files_to_delete.append(producer_input)
+    if has_costs:
+        files_to_delete.append(costs_input)
+    _delete_processed_files(files_to_delete)
 
-    arquivos_cepea = (
-        ", ".join(path.name for path in cepea_files)
-        if cepea_files
-        else "(nenhum arquivo novo; usando registros existentes no banco)"
-    )
-    logger.info(
-        "\n"
-        "========== ETL CONCLUÍDO ==========\n"
-        "[PROPRIEDADE]\n"
-        "ID: %s\n"
-        "Estado: %s\n"
-        "Linhas de entrada: %s\n"
-        "Meses válidos: %s\n"
-        "\n"
-        "[CEPEA]\n"
-        "Arquivos: %s\n"
-        "Linhas lidas dos arquivos: %s\n"
-        "Novas linhas válidas: %s\n"
-        "Linhas disponíveis no banco: %s\n"
-        "Novos preços inseridos: %s\n"
-        "\n"
-        "[CARGA]\n"
-        "Registros em producao gravados/atualizados: %s\n"
-        "Registros em preco gravados/atualizados: %s\n"
-        "\n"
-        "[CUSTOS]\n"
-        "Arquivo: %s\n"
-        "Linhas de entrada: %s\n"
-        "Meses válidos: %s\n"
-        "Registros em custo gravados/atualizados: %s\n"
-        "===================================",
-        property_id,
-        property_state,
-        len(lacto_raw),
-        len(lacto),
-        arquivos_cepea,
-        cepea_lidos,
-        len(novos_dados_cepea),
-        len(cepea),
-        novos_precos_cepea,
-        producao_gravada,
-        precos_gravados,
-        costs_file.name,
-        len(costs_raw),
-        len(costs),
-        custos_gravados,
-    )
-    return novos_precos_cepea
-
-
-def run_cepea_etl(data_dir: Path, engine: Engine) -> tuple[int, int, int]:
-    files = _find_cepea_files(data_dir)
-    if not files:
-        raise FileNotFoundError(
-            f"Nenhum arquivo CEPEA_*.csv ou CEPEA_*.xls encontrado em: {data_dir}"
+    if property_id:
+        logger.info(
+            "ETL da propriedade %s concluído. Produção: %s linhas lidas, "
+            "%s gravadas/atualizadas; custos: %s linhas lidas, "
+            "%s gravadas/atualizadas.",
+            property_id,
+            len(lacto_raw),
+            production_rows_written,
+            len(costs_raw),
+            cost_rows_written,
         )
-
-    stable_files = [path for path in files if _wait_until_file_is_stable(path)]
-    if not stable_files:
-        raise FileNotFoundError(f"Nenhum arquivo Cepea completo foi encontrado em: {data_dir}")
-
-    raw_rows, cepea = _read_cepea_files(stable_files)
-    inserted = load_cepea_data(engine, cepea)
-    _delete_processed_files(stable_files)
-    logger.info(
-        "\n"
-        "========== ETL CEPEA CONCLUÍDO ==========\n"
-        "Arquivos: %s\n"
-        "Linhas lidas: %s\n"
-        "Linhas válidas: %s\n"
-        "Novos preços inseridos: %s\n"
-        "=========================================",
-        ", ".join(path.name for path in stable_files),
-        raw_rows,
-        len(cepea),
-        inserted,
+    if cepea_files:
+        logger.info(
+            "ETL CEPEA concluído. Arquivos: %s; linhas lidas: %s; "
+            "novos registros inseridos: %s.",
+            ", ".join(path.name for path in cepea_files),
+            cepea_rows_read,
+            cepea_rows_inserted,
+        )
+    _report_progress(progress_callback, 100, "Importação concluída.")
+    return ETLResult(
+        production_rows_read=len(lacto_raw),
+        cost_rows_read=len(costs_raw),
+        cepea_rows_read=cepea_rows_read,
+        production_rows_written=production_rows_written,
+        price_rows_written=price_rows_written,
+        cost_rows_written=cost_rows_written,
+        cepea_rows_inserted=cepea_rows_inserted,
     )
-    return raw_rows, len(cepea), inserted
-
-
-def watch_cepea_files(
-    data_dir: Path,
-    engine: Engine,
-    poll_interval_seconds: float = 5.0,
-) -> None:
-    retry_after: dict[Path, float] = {}
-    while True:
-        for path in _find_cepea_files(data_dir):
-            if time.monotonic() < retry_after.get(path, 0):
-                continue
-            if not _wait_until_file_is_stable(path):
-                continue
-            try:
-                raw_rows, cepea = _read_cepea_files([path])
-                inserted = load_cepea_data(engine, cepea)
-                path.unlink(missing_ok=True)
-                retry_after.pop(path, None)
-                logger.info(
-                    "\n"
-                    "[CEPEA WATCHER] Arquivo processado\n"
-                    "Arquivo: %s\n"
-                    "Linhas lidas: %s\n"
-                    "Linhas válidas: %s\n"
-                    "Novos preços inseridos: %s",
-                    path.name,
-                    raw_rows,
-                    len(cepea),
-                    inserted,
-                )
-            except Exception:
-                logger.exception("Falha ao processar %s; arquivo mantido para nova tentativa.", path.name)
-                retry_after[path] = time.monotonic() + 30
-        time.sleep(poll_interval_seconds)

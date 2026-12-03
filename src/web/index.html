@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f2">
+  <title>LactoVision</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <section id="auth-gate" class="gate auth-gate" aria-labelledby="auth-title">
+    <div class="brand-mark" aria-hidden="true">LV</div>
+    <p class="eyebrow">GESTAO LEITEIRA</p>
+    <h1 id="auth-title">Bem-vindo ao LactoVision</h1>
+    <p class="muted auth-description">Acesse sua conta para acompanhar sua propriedade.</p>
+    <form id="login-form" class="auth-form">
+      <div class="field"><label for="login-email">E-mail</label><input id="login-email" name="email" type="email" autocomplete="email" placeholder="voce@exemplo.com" required></div>
+      <div class="field"><label for="login-password">Senha</label><input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Sua senha" required minlength="8"></div>
+      <button id="login-submit" class="btn auth-submit" type="submit">Entrar</button>
+    </form>
+    <p id="login-message" class="message" role="status" aria-live="polite"></p>
+    <p id="auth-switch" class="auth-switch">Ainda nao tem uma conta? <button id="show-register" type="button" class="link-button">Criar conta</button></p>
+    <form id="register-form" class="auth-form hidden">
+      <div class="field"><label for="register-name">Nome</label><input id="register-name" name="name" autocomplete="name" placeholder="Seu nome" required maxlength="120"></div>
+      <div class="field"><label for="register-email">E-mail</label><input id="register-email" name="email" type="email" autocomplete="email" placeholder="voce@exemplo.com" required></div>
+      <div class="field"><label for="register-password">Senha</label><input id="register-password" name="password" type="password" autocomplete="new-password" placeholder="Minimo de 8 caracteres" required minlength="8"></div>
+      <button id="register-submit" class="btn auth-submit" type="submit">Criar minha conta</button>
+      <button id="show-login" type="button" class="link-button">Ja tenho uma conta</button>
+    </form>
+  </section>
+  <section id="property-gate" class="gate" aria-labelledby="gate-title">
+    <h1 id="gate-title">LactoVision</h1>
+    <p class="muted">Selecione a propriedade para abrir o painel e registrar os dados.</p>
+    <div class="field">
+      <label for="property-select">Propriedade</label>
+      <select id="property-select" disabled>
+        <option value="">Carregando propriedades...</option>
+      </select>
+    </div>
+    <button id="enter-dashboard" class="btn" type="button" disabled style="width:100%;margin-top:14px">
+      Continuar
+    </button>
+    <p id="property-message" class="message" role="status" aria-live="polite"></p>
+  </section>
+
+  <div id="app" class="shell hidden">
+    <nav aria-label="Navegacao principal">
+      <h1>LactoVision</h1>
+      <button class="active" type="button" data-view="home">Home</button>
+      <button type="button" data-view="costs">Cadastro de custos</button>
+      <button type="button" data-view="production">Cadastro de producao</button>
+      <button type="button" data-view="uploads">Upload de arquivos</button>
+    </nav>
+    <main>
+      <header class="topbar">
+        <div>
+          <h1 id="property-heading">Visao geral</h1>
+          <span id="property-id" class="property-id"></span>
+        </div>
+        <button id="change-property" class="btn secondary" type="button">Trocar propriedade</button>
+      </header>
+
+      <section id="home" class="view active" aria-labelledby="home-title">
+        <h2 id="home-title">Visao geral</h2>
+        <div id="home-empty" class="card empty hidden">
+          <h3>Nenhum dado cadastrado para esta propriedade</h3>
+          <p>Cadastre a producao mensal e os custos para comecar a acompanhar os resultados.</p>
+          <div class="actions">
+            <button class="btn" type="button" data-open-view="production">Cadastrar producao</button>
+            <button class="btn secondary" type="button" data-open-view="costs">Cadastrar custos</button>
+          </div>
+        </div>
+        <p id="home-loading" class="message" role="status">Carregando dados...</p>
+        <div id="home-content" class="hidden">
+          <div id="kpis" class="kpis"></div>
+          <h2 class="analytics-heading">Analise da propriedade</h2>
+          <div class="chart-grid">
+            <article class="card chart-card"><h3>Volume mensal de leite</h3><p class="muted">Sazonalidade da producao registrada.</p><div id="chart-volume" class="chart" role="img" aria-label="Grafico do volume mensal de leite"></div></article>
+            <article class="card chart-card"><h3>Comparativo de precos</h3><p class="muted">Preco por litro na propriedade e referencias CEPEA.</p><div id="chart-prices" class="chart" role="img" aria-label="Grafico comparativo de precos do leite"></div><div id="chart-prices-legend" class="chart-legend"></div></article>
+            <article class="card chart-card"><h3>Vacas, volume e faturamento</h3><p class="muted">Cada ponto representa um mes; o tamanho indica o valor pago.</p><div id="chart-scatter" class="chart" role="img" aria-label="Grafico de vacas em lactacao versus volume produzido"></div></article>
+            <article class="card chart-card"><h3>Correlacao entre variaveis</h3><p class="muted">Correlacao linear dos meses com dados disponiveis.</p><div id="chart-correlation" class="correlation-chart" role="img" aria-label="Matriz de correlacao das variaveis da propriedade"></div></article>
+          </div>
+          <div class="card">
+            <h3>Registros mensais</h3>
+            <p class="muted">A margem operacional aparece quando ha producao, pagamento e custos cadastrados no mesmo mes.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Periodo</th><th>Producao</th><th>Pagamento</th><th>Custos</th><th>Margem operacional</th></tr></thead>
+                <tbody id="home-rows"></tbody>
+              </table>
+            </div>
+            <div id="home-pagination" class="pagination hidden" aria-label="Paginação do resumo mensal"></div>
+          </div>
+        </div>
+        <p id="home-message" class="message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section id="costs" class="view" aria-labelledby="costs-title">
+        <h2 id="costs-title">Cadastro de custos</h2>
+        <form id="cost-form" class="card form-card">
+          <div class="form-grid">
+            <div class="field"><label for="cost-year">Ano</label><select id="cost-year" name="year" required></select></div>
+            <div class="field"><label for="cost-month">Mes</label><select id="cost-month" name="month" required></select></div>
+            <div class="field"><label for="cost-feed">Racao (R$)</label><input id="cost-feed" name="feed" type="number" min="0" step="0.01"></div>
+            <div class="field"><label for="cost-veterinarian">Veterinario (R$)</label><input id="cost-veterinarian" name="veterinarian" type="number" min="0" step="0.01"></div>
+            <div class="field"><label for="cost-other">Outros insumos (R$)</label><input id="cost-other" name="other_inputs" type="number" min="0" step="0.01"></div>
+            <div class="field"><label for="cost-energy">Energia (R$)</label><input id="cost-energy" name="energy" type="number" min="0" step="0.01"></div>
+            <div class="field"><label for="cost-labor">Mao de obra (R$)</label><input id="cost-labor" name="labor" type="number" min="0" step="0.01"></div>
+            <div class="form-actions"><button class="btn" type="submit">Salvar custos</button></div>
+          </div>
+          <p id="cost-message" class="message" role="status" aria-live="polite"></p>
+        </form>
+        <div class="card">
+          <h3>Custos registrados</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Periodo</th><th>Racao</th><th>Veterinario</th><th>Outros</th><th>Energia</th><th>Mao de obra</th><th>Total</th><th></th></tr></thead>
+              <tbody id="cost-rows"></tbody>
+            </table>
+          </div>
+          <div id="cost-pagination" class="pagination hidden" aria-label="Paginacao dos custos"></div>
+        </div>
+      </section>
+
+      <section id="production" class="view" aria-labelledby="production-title">
+        <h2 id="production-title">Cadastro de producao</h2>
+        <form id="production-form" class="card form-card">
+          <div class="form-grid">
+            <div class="field"><label for="production-year">Ano</label><select id="production-year" name="year" required></select></div>
+            <div class="field"><label for="production-month">Mes</label><select id="production-month" name="month" required></select></div>
+            <div class="field"><label for="production-cows">Vacas em lactacao</label><input id="production-cows" name="lactating_cows" type="number" min="0" step="1" required></div>
+            <div class="field"><label for="production-liters">Litros produzidos (L)</label><input id="production-liters" name="liters" type="number" min="0" step="0.01" required></div>
+            <div class="field"><label for="production-price">Preco por litro (R$/L)</label><input id="production-price" name="unit_price" type="number" min="0" step="0.001" required></div>
+            <div class="field"><label for="production-paid">Valor total pago (R$)</label><input id="production-paid" name="total_paid" type="number" min="0" step="0.01" required></div>
+            <div class="form-actions"><button class="btn" type="submit">Salvar producao</button></div>
+          </div>
+          <p class="muted">O valor total pago e informado separadamente para refletir o pagamento real.</p>
+          <p id="production-message" class="message" role="status" aria-live="polite"></p>
+        </form>
+        <div class="card">
+          <h3>Producao registrada</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Periodo</th><th>Vacas</th><th>Litros</th><th>Preco/L</th><th>Total pago</th><th></th></tr></thead>
+              <tbody id="production-rows"></tbody>
+            </table>
+          </div>
+          <div id="production-pagination" class="pagination hidden" aria-label="Paginacao da producao"></div>
+        </div>
+      </section>
+
+      <section id="uploads" class="view" aria-labelledby="uploads-title">
+        <h2 id="uploads-title">Upload de arquivos</h2>
+        <div class="card">
+          <p>Envie um arquivo por vez ou selecione vários. Produção, custos e arquivos CEPEA são processados de forma independente.</p>
+          <form id="upload-form">
+            <div class="field">
+              <label for="upload-files">Arquivos para importar</label>
+              <input id="upload-files" name="files" type="file" accept=".xls,.csv" multiple required>
+            </div>
+            <div class="actions" style="justify-content:flex-start;margin-top:14px">
+              <button id="upload-submit" class="btn" type="submit">Enviar e importar</button>
+              <button id="upload-retry" class="btn secondary hidden" type="button">Tentar importacao novamente</button>
+            </div>
+          </form>
+          <p id="upload-message" class="message" role="status" aria-live="polite"></p>
+          <div id="upload-progress-panel" class="upload-progress hidden">
+            <div class="upload-progress-header">
+              <label for="upload-progress">Progresso da importacao</label>
+              <span id="upload-progress-label">0%</span>
+            </div>
+            <progress id="upload-progress" max="100" value="0" aria-label="Progresso da importacao"></progress>
+            <h3 style="margin-top:14px">Etapas</h3>
+            <ol id="upload-logs" class="upload-logs" aria-live="polite" aria-relevant="additions"></ol>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+</body>
+</html>
