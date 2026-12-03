@@ -511,8 +511,6 @@
         container.append(card);
       }
 
-      renderAnalytics(monthlyData);
-
       const body = $('#home-rows');
       body.replaceChildren();
       const visibleRecords = pageRows('home', monthlyData.slice().reverse(), 'home-pagination');
@@ -537,6 +535,7 @@
         const result = await api(`/api/properties/${selectedProperty.id}/dashboard`);
         monthlyData = result.months;
         renderHome();
+        renderAnalytics(monthlyData);
         renderCosts();
         renderProduction();
       } catch (error) {

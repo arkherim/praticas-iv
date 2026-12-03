@@ -2,7 +2,8 @@ services:
   - type: web
     name: lactovision
     runtime: python
-    buildCommand: python -m pip install -r requirements.txt
+    rootDir: .
+    buildCommand: python -m pip install -r ./requirements.txt
     startCommand: python -m uvicorn src.api.app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /
     envVars:

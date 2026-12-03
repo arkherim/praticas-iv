@@ -49,6 +49,7 @@
     <nav aria-label="Navegacao principal">
       <h1>LactoVision</h1>
       <button class="active" type="button" data-view="home">Home</button>
+      <button type="button" data-view="analytics">Analise (EDA)</button>
       <button type="button" data-view="costs">Cadastro de custos</button>
       <button type="button" data-view="production">Cadastro de producao</button>
       <button type="button" data-view="uploads">Upload de arquivos</button>
@@ -75,13 +76,6 @@
         <p id="home-loading" class="message" role="status">Carregando dados...</p>
         <div id="home-content" class="hidden">
           <div id="kpis" class="kpis"></div>
-          <h2 class="analytics-heading">Analise da propriedade</h2>
-          <div class="chart-grid">
-            <article class="card chart-card"><h3>Volume mensal de leite</h3><p class="muted">Sazonalidade da producao registrada.</p><div id="chart-volume" class="chart" role="img" aria-label="Grafico do volume mensal de leite"></div></article>
-            <article class="card chart-card"><h3>Comparativo de precos</h3><p class="muted">Preco por litro na propriedade e referencias CEPEA.</p><div id="chart-prices" class="chart" role="img" aria-label="Grafico comparativo de precos do leite"></div><div id="chart-prices-legend" class="chart-legend"></div></article>
-            <article class="card chart-card"><h3>Vacas, volume e faturamento</h3><p class="muted">Cada ponto representa um mes; o tamanho indica o valor pago.</p><div id="chart-scatter" class="chart" role="img" aria-label="Grafico de vacas em lactacao versus volume produzido"></div></article>
-            <article class="card chart-card"><h3>Correlacao entre variaveis</h3><p class="muted">Correlacao linear dos meses com dados disponiveis.</p><div id="chart-correlation" class="correlation-chart" role="img" aria-label="Matriz de correlacao das variaveis da propriedade"></div></article>
-          </div>
           <div class="card">
             <h3>Registros mensais</h3>
             <p class="muted">A margem operacional aparece quando ha producao, pagamento e custos cadastrados no mesmo mes.</p>
@@ -95,6 +89,18 @@
           </div>
         </div>
         <p id="home-message" class="message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section id="analytics" class="view" aria-labelledby="analytics-title">
+        <h2 id="analytics-title">Analise exploratoria (EDA)</h2>
+        <p class="muted analytics-intro">Explore a sazonalidade, os precos e as relacoes entre os indicadores da propriedade selecionada.</p>
+        <div class="chart-grid">
+          <article class="card chart-card"><h3>Volume mensal de leite</h3><p class="muted">Sazonalidade da producao registrada.</p><div id="chart-volume" class="chart" role="img" aria-label="Grafico do volume mensal de leite"></div></article>
+          <article class="card chart-card"><h3>Comparativo de precos</h3><p class="muted">Preco por litro na propriedade e referencias CEPEA.</p><div id="chart-prices" class="chart" role="img" aria-label="Grafico comparativo de precos do leite"></div><div id="chart-prices-legend" class="chart-legend"></div></article>
+          <article class="card chart-card"><h3>Vacas, volume e faturamento</h3><p class="muted">Cada ponto representa um mes; o tamanho indica o valor pago.</p><div id="chart-scatter" class="chart" role="img" aria-label="Grafico de vacas em lactacao versus volume produzido"></div></article>
+          <article class="card chart-card"><h3>Correlacao entre variaveis</h3><p class="muted">Correlacao linear dos meses com dados disponiveis.</p><div id="chart-correlation" class="correlation-chart" role="img" aria-label="Matriz de correlacao das variaveis da propriedade"></div></article>
+        </div>
+        <p id="analytics-message" class="message" role="status" aria-live="polite"></p>
       </section>
 
       <section id="costs" class="view" aria-labelledby="costs-title">
