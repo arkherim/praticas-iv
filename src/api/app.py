@@ -47,6 +47,7 @@ async def lifespan(_: FastAPI):
     )
     apply_schema(get_engine(), ROOT_DIR / "migrations" / "002_create_usuarios.sql")
     apply_schema(get_engine(), ROOT_DIR / "migrations" / "003_link_usuarios_propriedades.sql")
+    apply_schema(get_engine(), ROOT_DIR / "migrations" / "004_allow_shared_properties.sql")
     yield
     dispose_engine()
 
@@ -93,6 +94,11 @@ class RegisterInput(BaseModel):
 class LoginInput(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=128)
+
+
+class ChangePasswordInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 def _password_hash(password: str) -> str:
@@ -466,6 +472,26 @@ def logout(response: Response) -> Response:
     return response
 
 
+@app.post("/api/auth/change-password")
+def change_password(
+    data: ChangePasswordInput,
+    lactovision_session: Annotated[str | None, Cookie()] = None,
+) -> dict[str, str]:
+    user_id = _authenticated_user(lactovision_session)
+    with get_engine().begin() as connection:
+        user = connection.execute(text("""
+            SELECT senha_hash FROM usuario WHERE id_usuario = :id
+        """).bindparams(bindparam("id", type_=Uuid(as_uuid=True))), {"id": user_id}).mappings().one_or_none()
+        if user is None or not _verify_password(data.current_password, user["senha_hash"]):
+            raise HTTPException(status_code=400, detail="A senha atual esta incorreta.")
+        connection.execute(text("""
+            UPDATE usuario SET senha_hash = :password WHERE id_usuario = :id
+        """).bindparams(bindparam("id", type_=Uuid(as_uuid=True))), {
+            "id": user_id, "password": _password_hash(data.new_password),
+        })
+    return {"message": "Senha alterada com sucesso."}
+
+
 @app.get("/api/properties")
 def list_properties(lactovision_session: Annotated[str | None, Cookie()] = None) -> list[dict[str, object]]:
     user_id = _authenticated_user(lactovision_session)
@@ -633,7 +659,7 @@ def link_property(
                 SELECT 1 FROM usuario_propriedade up
                 WHERE up.id_propriedade = p.id_propriedade
               )
-            ON CONFLICT (id_propriedade) DO NOTHING
+            ON CONFLICT (id_usuario, id_propriedade) DO NOTHING
             RETURNING id_propriedade
         """).bindparams(
             bindparam("user_id", type_=Uuid(as_uuid=True)),

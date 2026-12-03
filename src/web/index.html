@@ -60,6 +60,7 @@
       <button type="button" data-view="costs">Cadastro de custos</button>
       <button type="button" data-view="production">Cadastro de producao</button>
       <button type="button" data-view="uploads">Upload de arquivos</button>
+      <button type="button" data-view="account">Minha conta</button>
     </nav>
     <main>
       <header class="topbar">
@@ -189,6 +190,35 @@
             <ol id="upload-logs" class="upload-logs" aria-live="polite" aria-relevant="additions"></ol>
           </div>
         </div>
+      </section>
+
+      <section id="account" class="view" aria-labelledby="account-title">
+        <h2 id="account-title">Minha conta</h2>
+        <article class="card account-profile">
+          <div class="account-avatar" aria-hidden="true">LV</div>
+          <div><h3 id="account-name">Usuario</h3><p id="account-email" class="muted"></p></div>
+        </article>
+        <article class="card account-section">
+          <h3>Minhas propriedades</h3>
+          <p class="muted">Propriedades vinculadas ao seu usuario. Selecione uma para abrir o painel.</p>
+          <div id="account-properties" class="account-properties"></div>
+          <div id="account-add-property" class="account-add-property hidden">
+            <label for="account-available-property">Vincular outra propriedade</label>
+            <div class="account-add-row"><select id="account-available-property"></select><button id="account-link-property" class="btn secondary" type="button" disabled>Vincular</button></div>
+          </div>
+          <p id="account-properties-message" class="message" role="status" aria-live="polite"></p>
+        </article>
+        <article class="card account-section">
+          <h3>Alterar senha</h3>
+          <form id="change-password-form" class="form-grid account-password-form">
+            <div class="field"><label for="current-password">Senha atual</label><input id="current-password" name="current_password" type="password" autocomplete="current-password" required></div>
+            <div class="field"><label for="new-password">Nova senha</label><input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" required></div>
+            <div class="field"><label for="confirm-password">Confirmar nova senha</label><input id="confirm-password" type="password" autocomplete="new-password" minlength="8" required></div>
+            <div class="form-actions"><button class="btn" type="submit">Salvar nova senha</button></div>
+          </form>
+          <p id="password-message" class="message" role="status" aria-live="polite"></p>
+        </article>
+        <button id="logout-button" class="btn secondary" type="button">Sair da conta</button>
       </section>
     </main>
   </div>

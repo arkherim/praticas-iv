@@ -5,6 +5,7 @@
     const pages = { home: 1, costs: 1, production: 1 };
     let properties = [];
     let availableProperties = [];
+    let currentUser = null;
     let selectedProperty = null;
     let monthlyData = [];
     let pendingUploadId = null;
@@ -28,6 +29,9 @@
     }
 
     async function startDashboard() {
+      currentUser = await api('/api/auth/me');
+      $('#account-name').textContent = currentUser.name;
+      $('#account-email').textContent = currentUser.email;
       $('#auth-gate').classList.add('hidden');
       $('#property-gate').classList.remove('hidden');
       await loadProperties(true);
@@ -386,6 +390,12 @@
         availableSelect.disabled = availableProperties.length === 0;
         $('#link-property-panel').classList.toggle('hidden', availableProperties.length === 0);
         $('#link-property').disabled = true;
+        renderAccountProperties();
+        const accountSelect = $('#account-available-property');
+        accountSelect.replaceChildren(new Option(availableProperties.length ? 'Selecione uma propriedade' : 'Nenhuma propriedade disponivel', ''));
+        availableProperties.forEach((property) => accountSelect.add(new Option(`${property.city} - ${property.state}`, property.id)));
+        $('#account-add-property').classList.toggle('hidden', availableProperties.length === 0);
+        $('#account-link-property').disabled = true;
         if (autoEnter && properties.length === 1) {
           setMessage($('#property-message'), 'Abrindo sua propriedade...');
           await enterDashboard(properties[0]);
@@ -396,10 +406,33 @@
       }
     }
 
+    function renderAccountProperties() {
+      const container = $('#account-properties');
+      container.replaceChildren();
+      if (!properties.length) {
+        container.textContent = 'Nenhuma propriedade vinculada.';
+        return;
+      }
+      for (const property of properties) {
+        const item = document.createElement('div'); item.className = 'account-property';
+        const details = document.createElement('div');
+        const name = document.createElement('strong'); name.textContent = `${property.city} - ${property.state}`;
+        const address = document.createElement('p'); address.textContent = property.address;
+        details.append(name, address);
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'btn secondary';
+        button.textContent = property.id === selectedProperty?.id ? 'Em uso' : 'Abrir';
+        button.disabled = property.id === selectedProperty?.id;
+        button.addEventListener('click', () => enterDashboard(property));
+        item.append(details, button); container.append(item);
+      }
+    }
+
     async function enterDashboard(propertyOverride = null) {
       const property = propertyOverride || properties.find((item) => item.id === $('#property-select').value);
       if (!property) return;
       selectedProperty = property;
+      renderAccountProperties();
+      showView('home');
       monthlyData = [];
       pages.home = 1;
       pages.costs = 1;
@@ -745,6 +778,47 @@
         setMessage($('#property-message'), error.message, true);
         $('#link-property').disabled = false;
       }
+    });
+    $('#account-available-property').addEventListener('change', (event) => {
+      $('#account-link-property').disabled = !event.currentTarget.value;
+    });
+    $('#account-link-property').addEventListener('click', async () => {
+      const propertyId = $('#account-available-property').value;
+      if (!propertyId) return;
+      $('#account-link-property').disabled = true;
+      try {
+        await api(`/api/properties/${propertyId}/link`, { method: 'POST' });
+        await loadProperties(false);
+        setMessage($('#account-properties-message'), 'Propriedade vinculada a sua conta.');
+      } catch (error) {
+        setMessage($('#account-properties-message'), error.message, true);
+        $('#account-link-property').disabled = false;
+      }
+    });
+    $('#change-password-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const currentPassword = form.elements.current_password.value;
+      const newPassword = form.elements.new_password.value;
+      if (newPassword !== $('#confirm-password').value) {
+        setMessage($('#password-message'), 'A confirmacao da nova senha nao confere.', true);
+        return;
+      }
+      try {
+        const result = await authRequest('/api/auth/change-password', {
+          current_password: currentPassword, new_password: newPassword
+        });
+        form.reset();
+        setMessage($('#password-message'), result.message);
+      } catch (error) { setMessage($('#password-message'), error.message, true); }
+    });
+    $('#logout-button').addEventListener('click', async () => {
+      try { await authRequest('/api/auth/logout', {}); } catch (_) { /* limpa a interface mesmo se a sessao expirou */ }
+      currentUser = null; selectedProperty = null; properties = []; monthlyData = [];
+      $('#app').classList.add('hidden');
+      $('#property-gate').classList.add('hidden');
+      $('#auth-gate').classList.remove('hidden');
+      showAuthForm(false);
     });
     $('#enter-dashboard').addEventListener('click', enterDashboard);
     $('#change-property').addEventListener('click', () => {

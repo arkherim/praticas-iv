@@ -19,13 +19,15 @@ em cookie HttpOnly. Defina `SESSION_SECRET` no `.env` para manter as sessões
 válidas após reiniciar o servidor. Em produção, configure também
 `COOKIE_SECURE=true` para exigir HTTPS no cookie. A migração de usuários é
 `migrations/002_create_usuarios.sql`.
-Cada usuario pode vincular varias propriedades existentes ainda sem vinculo.
-Essa associacao fica em `usuario_propriedade`, criada pela migracao
-`migrations/003_link_usuarios_propriedades.sql`; dados de propriedade e suas
+Usuarios e propriedades tem relacao muitos-para-muitos em `usuario_propriedade`.
+As migracoes `003_link_usuarios_propriedades.sql` e
+`004_allow_shared_properties.sql` criam e habilitam essa relacao; dados e
 operacoes ficam restritos as propriedades vinculadas ao usuario autenticado.
 Ao entrar, uma conta com uma propriedade abre o painel diretamente; contas com
-varias propriedades escolhem qual abrir. Novas propriedades importadas ficam
+varias propriedades escolhem qual abrir. Propriedades ainda sem vinculo ficam
 disponiveis para vinculo na tela de selecao.
+Na aba **Minha conta**, o usuario consulta seus dados, troca a propriedade ativa
+e altera a senha informando a senha atual.
 
 Os cadastros usam seletores separados de ano e mes, e as tabelas sao paginadas
 em 10 registros. Na tela **Upload de arquivos**, envie um arquivo por vez ou

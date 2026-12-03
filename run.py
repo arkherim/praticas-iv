@@ -39,6 +39,7 @@ def main() -> int:
         )
         apply_schema(engine, ROOT_DIR / "migrations" / "002_create_usuarios.sql")
         apply_schema(engine, ROOT_DIR / "migrations" / "003_link_usuarios_propriedades.sql")
+        apply_schema(engine, ROOT_DIR / "migrations" / "004_allow_shared_properties.sql")
         run_etl(data_dir, engine)
     except FileNotFoundError as exc:
         print(
