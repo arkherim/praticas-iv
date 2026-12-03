@@ -46,6 +46,7 @@ async def lifespan(_: FastAPI):
         ROOT_DIR / "migrations" / "001_create_lactovision_schema.sql",
     )
     apply_schema(get_engine(), ROOT_DIR / "migrations" / "002_create_usuarios.sql")
+    apply_schema(get_engine(), ROOT_DIR / "migrations" / "003_link_usuarios_propriedades.sql")
     yield
     dispose_engine()
 
@@ -373,14 +374,29 @@ def _process_upload_directory(
     }
 
 
-def _require_property(connection: Connection, property_id: UUID) -> None:
-    exists = connection.execute(
-        _property_statement("""
+def _require_property(
+    connection: Connection,
+    property_id: UUID,
+    user_id: UUID | None = None,
+) -> None:
+    ownership = "" if user_id is None else """
+            AND EXISTS (
+                SELECT 1 FROM usuario_propriedade up
+                WHERE up.id_propriedade = propriedade.id_propriedade
+                  AND up.id_usuario = :user_id
+            )
+    """
+    statement = text(f"""
             SELECT 1
             FROM propriedade
             WHERE id_propriedade = :property_id
-        """),
-        {"property_id": property_id},
+            {ownership}
+        """).bindparams(bindparam("property_id", type_=Uuid(as_uuid=True)))
+    if user_id is not None:
+        statement = statement.bindparams(bindparam("user_id", type_=Uuid(as_uuid=True)))
+    exists = connection.execute(
+        statement,
+        {"property_id": property_id, **({"user_id": user_id} if user_id else {})},
     ).scalar_one_or_none()
     if exists is None:
         raise HTTPException(status_code=404, detail="Propriedade nao encontrada.")
@@ -452,14 +468,16 @@ def logout(response: Response) -> Response:
 
 @app.get("/api/properties")
 def list_properties(lactovision_session: Annotated[str | None, Cookie()] = None) -> list[dict[str, object]]:
-    _authenticated_user(lactovision_session)
+    user_id = _authenticated_user(lactovision_session)
     with get_engine().connect() as connection:
         rows = connection.execute(
             text("""
-                SELECT id_propriedade, cidade, estado, endereco
-                FROM propriedade
-                ORDER BY cidade, estado, id_propriedade
-            """)
+                SELECT p.id_propriedade, p.cidade, p.estado, p.endereco
+                FROM propriedade p
+                JOIN usuario_propriedade up ON up.id_propriedade = p.id_propriedade
+                WHERE up.id_usuario = :user_id
+                ORDER BY p.cidade, p.estado, p.id_propriedade
+            """), {"user_id": user_id}
         ).mappings()
         return [
             {
@@ -474,15 +492,18 @@ def list_properties(lactovision_session: Annotated[str | None, Cookie()] = None)
 
 @app.get("/api/properties/{property_id}/dashboard")
 def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, Cookie()] = None) -> dict[str, object]:
-    _authenticated_user(lactovision_session)
+    user_id = _authenticated_user(lactovision_session)
     with get_engine().connect() as connection:
-        property_row = connection.execute(
-            _property_statement("""
-                SELECT id_propriedade, cidade, estado, endereco
-                FROM propriedade
-                WHERE id_propriedade = :property_id
-            """),
-            {"property_id": property_id},
+        property_row = connection.execute(text("""
+                SELECT p.id_propriedade, p.cidade, p.estado, p.endereco
+                FROM propriedade p
+                JOIN usuario_propriedade up ON up.id_propriedade = p.id_propriedade
+                WHERE p.id_propriedade = :property_id AND up.id_usuario = :user_id
+            """).bindparams(
+                bindparam("property_id", type_=Uuid(as_uuid=True)),
+                bindparam("user_id", type_=Uuid(as_uuid=True)),
+            ),
+            {"property_id": property_id, "user_id": user_id},
         ).mappings().one_or_none()
         if property_row is None:
             raise HTTPException(status_code=404, detail="Propriedade nao encontrada.")
@@ -575,6 +596,58 @@ def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, 
     }
 
 
+@app.get("/api/properties/available")
+def list_available_properties(
+    lactovision_session: Annotated[str | None, Cookie()] = None,
+) -> list[dict[str, object]]:
+    _authenticated_user(lactovision_session)
+    with get_engine().connect() as connection:
+        rows = connection.execute(text("""
+            SELECT p.id_propriedade, p.cidade, p.estado, p.endereco
+            FROM propriedade p
+            WHERE NOT EXISTS (
+                SELECT 1 FROM usuario_propriedade up
+                WHERE up.id_propriedade = p.id_propriedade
+            )
+            ORDER BY p.cidade, p.estado, p.id_propriedade
+        """)).mappings()
+        return [{
+            "id": _property_id_text(row["id_propriedade"]),
+            "city": row["cidade"], "state": row["estado"], "address": row["endereco"],
+        } for row in rows]
+
+
+@app.post("/api/properties/{property_id}/link", status_code=201)
+def link_property(
+    property_id: UUID,
+    lactovision_session: Annotated[str | None, Cookie()] = None,
+) -> dict[str, str]:
+    user_id = _authenticated_user(lactovision_session)
+    with get_engine().begin() as connection:
+        linked = connection.execute(text("""
+            INSERT INTO usuario_propriedade (id_usuario, id_propriedade)
+            SELECT :user_id, p.id_propriedade
+            FROM propriedade p
+            WHERE p.id_propriedade = :property_id
+              AND NOT EXISTS (
+                SELECT 1 FROM usuario_propriedade up
+                WHERE up.id_propriedade = p.id_propriedade
+              )
+            ON CONFLICT (id_propriedade) DO NOTHING
+            RETURNING id_propriedade
+        """).bindparams(
+            bindparam("user_id", type_=Uuid(as_uuid=True)),
+            bindparam("property_id", type_=Uuid(as_uuid=True)),
+        ), {"user_id": user_id, "property_id": property_id}).scalar_one_or_none()
+        if linked is None:
+            exists = connection.execute(text("SELECT 1 FROM propriedade WHERE id_propriedade = :id"), {"id": property_id}).scalar_one_or_none()
+            if exists is None:
+                raise HTTPException(status_code=404, detail="Propriedade nao encontrada.")
+            raise HTTPException(status_code=409, detail="Esta propriedade ja esta vinculada a outro usuario.")
+        property_row = connection.execute(text("SELECT cidade, estado FROM propriedade WHERE id_propriedade = :id"), {"id": property_id}).mappings().one()
+    return {"id": str(linked), "city": property_row["cidade"], "state": property_row["estado"]}
+
+
 @app.put("/api/properties/{property_id}/production/{year}/{month}")
 def save_production(
     property_id: UUID,
@@ -583,9 +656,9 @@ def save_production(
     record: ProductionInput,
     lactovision_session: Annotated[str | None, Cookie()] = None,
 ) -> dict[str, str]:
-    _authenticated_user(lactovision_session)
+    user_id = _authenticated_user(lactovision_session)
     with get_engine().begin() as connection:
-        _require_property(connection, property_id)
+        _require_property(connection, property_id, user_id)
         connection.execute(
             _property_statement("""
                 INSERT INTO producao (
@@ -640,7 +713,7 @@ def save_costs(
     record: CostInput,
     lactovision_session: Annotated[str | None, Cookie()] = None,
 ) -> dict[str, str]:
-    _authenticated_user(lactovision_session)
+    user_id = _authenticated_user(lactovision_session)
     values = record.model_dump()
     if all(value is None for value in values.values()):
         raise HTTPException(
@@ -649,7 +722,7 @@ def save_costs(
         )
 
     with get_engine().begin() as connection:
-        _require_property(connection, property_id)
+        _require_property(connection, property_id, user_id)
         connection.execute(
             _property_statement("""
                 INSERT INTO custo (
@@ -688,11 +761,11 @@ def upload_files(
     ],
     lactovision_session: Annotated[str | None, Cookie()] = None,
 ) -> dict[str, object]:
-    _authenticated_user(lactovision_session)
+    user_id = _authenticated_user(lactovision_session)
     classified = _validate_upload_set(files)
     engine = get_engine()
     with engine.connect() as connection:
-        _require_property(connection, property_id)
+        _require_property(connection, property_id, user_id)
 
     data_dir = ROOT_DIR / "dados"
     uploads_dir = data_dir / ".uploads"
@@ -738,7 +811,9 @@ def upload_files(
 
 @app.get("/api/properties/{property_id}/uploads/{upload_id}")
 def upload_status(property_id: UUID, upload_id: UUID, lactovision_session: Annotated[str | None, Cookie()] = None) -> dict[str, object]:
-    _authenticated_user(lactovision_session)
+    user_id = _authenticated_user(lactovision_session)
+    with get_engine().connect() as connection:
+        _require_property(connection, property_id, user_id)
     return _upload_job_snapshot(property_id, upload_id)
 
 
@@ -752,7 +827,9 @@ def retry_upload(
     background_tasks: BackgroundTasks,
     lactovision_session: Annotated[str | None, Cookie()] = None,
 ) -> dict[str, object]:
-    _authenticated_user(lactovision_session)
+    user_id = _authenticated_user(lactovision_session)
+    with get_engine().connect() as connection:
+        _require_property(connection, property_id, user_id)
     staging_dir = ROOT_DIR / "dados" / ".uploads" / str(upload_id)
     if not staging_dir.is_dir():
         raise HTTPException(status_code=404, detail="Upload pendente nao encontrado.")

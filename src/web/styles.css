@@ -187,6 +187,9 @@
     .upload-logs li { padding: 3px 0; }
     .form-card { margin-bottom: 16px; }
     .form-actions { display: flex; align-items: end; }
+    .link-property-panel { margin-top:22px; padding-top:18px; border-top:1px solid var(--border); }
+    .link-property-panel h3 { margin-bottom:5px; }
+    .link-property-panel p { margin-bottom:12px; font-size:14px; }
 
     @media (max-width: 740px) {
       .chart-grid { grid-template-columns:1fr; }

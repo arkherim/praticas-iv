@@ -4,6 +4,7 @@
     const pageSize = 10;
     const pages = { home: 1, costs: 1, production: 1 };
     let properties = [];
+    let availableProperties = [];
     let selectedProperty = null;
     let monthlyData = [];
     let pendingUploadId = null;
@@ -29,7 +30,7 @@
     async function startDashboard() {
       $('#auth-gate').classList.add('hidden');
       $('#property-gate').classList.remove('hidden');
-      await loadProperties();
+      await loadProperties(true);
     }
 
     $('#show-register').addEventListener('click', () => showAuthForm(true));
@@ -354,28 +355,49 @@
         const option = new Option(`${property.city} - ${property.state}`, property.id);
         select.add(option);
       }
-      select.disabled = properties.length === 0;
+      select.disabled = properties.length < 2;
+      $('#owned-property-field').classList.toggle('hidden', properties.length < 2);
+      $('#enter-dashboard').classList.toggle('hidden', properties.length < 2);
       $('#enter-dashboard').disabled = true;
+      $('#property-intro').textContent = properties.length > 1
+        ? 'Selecione uma propriedade para abrir o painel e registrar os dados.'
+        : properties.length === 1
+          ? 'Sua propriedade esta vinculada ao usuario.'
+          : 'Vincule uma propriedade disponivel ao seu usuario para continuar.';
       setMessage(
         $('#property-message'),
         properties.length
-          ? 'A propriedade selecionada sera usada em todos os cadastros.'
-          : 'Nenhuma propriedade cadastrada no banco de dados.'
+          ? properties.length > 1 ? 'A propriedade selecionada sera usada nos cadastros.' : 'Carregando sua propriedade...'
+          : 'Nenhuma propriedade vinculada ao usuario.'
       );
     }
 
-    async function loadProperties() {
+    async function loadProperties(autoEnter = false) {
       try {
-        properties = await api('/api/properties');
+        [properties, availableProperties] = await Promise.all([
+          api('/api/properties'), api('/api/properties/available')
+        ]);
         fillPropertySelect();
+        const availableSelect = $('#available-property-select');
+        availableSelect.replaceChildren(new Option(
+          availableProperties.length ? 'Selecione uma propriedade' : 'Nenhuma propriedade disponivel', ''
+        ));
+        availableProperties.forEach((property) => availableSelect.add(new Option(`${property.city} - ${property.state}`, property.id)));
+        availableSelect.disabled = availableProperties.length === 0;
+        $('#link-property-panel').classList.toggle('hidden', availableProperties.length === 0);
+        $('#link-property').disabled = true;
+        if (autoEnter && properties.length === 1) {
+          setMessage($('#property-message'), 'Abrindo sua propriedade...');
+          await enterDashboard(properties[0]);
+        }
       } catch (error) {
         $('#property-select').replaceChildren(new Option('Nao foi possivel carregar', ''));
         setMessage($('#property-message'), error.message, true);
       }
     }
 
-    async function enterDashboard() {
-      const property = properties.find((item) => item.id === $('#property-select').value);
+    async function enterDashboard(propertyOverride = null) {
+      const property = propertyOverride || properties.find((item) => item.id === $('#property-select').value);
       if (!property) return;
       selectedProperty = property;
       monthlyData = [];
@@ -709,6 +731,21 @@
     $('#property-select').addEventListener('change', (event) => {
       $('#enter-dashboard').disabled = !event.currentTarget.value;
     });
+    $('#available-property-select').addEventListener('change', (event) => {
+      $('#link-property').disabled = !event.currentTarget.value;
+    });
+    $('#link-property').addEventListener('click', async () => {
+      const propertyId = $('#available-property-select').value;
+      if (!propertyId) return;
+      $('#link-property').disabled = true;
+      try {
+        await api(`/api/properties/${propertyId}/link`, { method: 'POST' });
+        await loadProperties(true);
+      } catch (error) {
+        setMessage($('#property-message'), error.message, true);
+        $('#link-property').disabled = false;
+      }
+    });
     $('#enter-dashboard').addEventListener('click', enterDashboard);
     $('#change-property').addEventListener('click', () => {
       selectedProperty = null;
@@ -717,6 +754,7 @@
       $('#upload-retry').classList.add('hidden');
       $('#app').classList.add('hidden');
       $('#property-gate').classList.remove('hidden');
+      loadProperties(false);
     });
     document.querySelectorAll('nav [data-view]').forEach((button) => {
       button.addEventListener('click', () => showView(button.dataset.view));

@@ -32,8 +32,8 @@
   </section>
   <section id="property-gate" class="gate" aria-labelledby="gate-title">
     <h1 id="gate-title">LactoVision</h1>
-    <p class="muted">Selecione a propriedade para abrir o painel e registrar os dados.</p>
-    <div class="field">
+    <p id="property-intro" class="muted">Selecione a propriedade para abrir o painel e registrar os dados.</p>
+    <div id="owned-property-field" class="field">
       <label for="property-select">Propriedade</label>
       <select id="property-select" disabled>
         <option value="">Carregando propriedades...</option>
@@ -42,6 +42,13 @@
     <button id="enter-dashboard" class="btn" type="button" disabled style="width:100%;margin-top:14px">
       Continuar
     </button>
+    <div id="link-property-panel" class="link-property-panel">
+      <h3>Vincular outra propriedade</h3>
+      <p class="muted">Adicione ao seu usuario uma propriedade ainda sem vinculo.</p>
+      <label for="available-property-select">Propriedades disponiveis</label>
+      <select id="available-property-select" disabled><option value="">Carregando...</option></select>
+      <button id="link-property" class="btn secondary" type="button" disabled style="width:100%;margin-top:10px">Vincular propriedade</button>
+    </div>
     <p id="property-message" class="message" role="status" aria-live="polite"></p>
   </section>
 

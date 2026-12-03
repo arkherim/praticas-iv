@@ -38,6 +38,7 @@ def main() -> int:
             ROOT_DIR / "migrations" / "001_create_lactovision_schema.sql",
         )
         apply_schema(engine, ROOT_DIR / "migrations" / "002_create_usuarios.sql")
+        apply_schema(engine, ROOT_DIR / "migrations" / "003_link_usuarios_propriedades.sql")
         run_etl(data_dir, engine)
     except FileNotFoundError as exc:
         print(
