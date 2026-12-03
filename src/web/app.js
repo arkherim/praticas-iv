@@ -293,6 +293,17 @@
       if (message) appendUploadLog(message);
     }
 
+    function clearUploadState() {
+      $('#upload-form').reset();
+      $('#upload-progress-panel').classList.add('hidden');
+      $('#upload-logs').replaceChildren();
+      $('#upload-progress').value = 0;
+      $('#upload-progress-label').textContent = '0%';
+      $('#upload-retry').classList.add('hidden');
+      $('#upload-retry').disabled = false;
+      pendingUploadId = null;
+    }
+
     async function monitorUpload(uploadId) {
       let logCount = 0;
       while (true) {
@@ -725,9 +736,7 @@
         pendingUploadId = accepted.upload_id;
         setUploadProgress(25, 'Arquivos enviados; importacao iniciada.');
         const result = await monitorUpload(pendingUploadId);
-        pendingUploadId = null;
-        $('#upload-retry').classList.add('hidden');
-        $('#upload-form').reset();
+        clearUploadState();
         setMessage($('#upload-message'), result.message);
         await refreshDashboard();
       } catch (error) {
@@ -768,8 +777,7 @@
           );
           result = await monitorUpload(uploadId);
         }
-        pendingUploadId = null;
-        retry.classList.add('hidden');
+        clearUploadState();
         setMessage($('#upload-message'), result.message);
         await refreshDashboard();
       } catch (error) {

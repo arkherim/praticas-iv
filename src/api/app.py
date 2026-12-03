@@ -45,10 +45,6 @@ async def lifespan(_: FastAPI):
         get_engine(),
         ROOT_DIR / "migrations" / "001_create_lactovision_schema.sql",
     )
-    apply_schema(get_engine(), ROOT_DIR / "migrations" / "002_create_usuarios.sql")
-    apply_schema(get_engine(), ROOT_DIR / "migrations" / "003_link_usuarios_propriedades.sql")
-    apply_schema(get_engine(), ROOT_DIR / "migrations" / "004_allow_shared_properties.sql")
-    apply_schema(get_engine(), ROOT_DIR / "migrations" / "006_remove_admin_role.sql")
     yield
     dispose_engine()
 

@@ -10,6 +10,29 @@ CREATE TABLE IF NOT EXISTS propriedade (
     qtd_vacas      INTEGER NOT NULL CHECK (qtd_vacas >= 0)
 );
 
+CREATE TABLE IF NOT EXISTS usuario (
+    id_usuario UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    nome VARCHAR(120) NOT NULL,
+    email VARCHAR(320) NOT NULL UNIQUE,
+    senha_hash TEXT NOT NULL,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS usuario_propriedade (
+    id_usuario UUID NOT NULL REFERENCES usuario (id_usuario) ON DELETE CASCADE,
+    id_propriedade UUID NOT NULL REFERENCES propriedade (id_propriedade) ON DELETE CASCADE,
+    vinculada_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (id_usuario, id_propriedade)
+);
+
+ALTER TABLE usuario_propriedade
+    DROP CONSTRAINT IF EXISTS usuario_propriedade_id_propriedade_key;
+
+CREATE INDEX IF NOT EXISTS ix_usuario_propriedade_id_usuario
+    ON usuario_propriedade (id_usuario);
+CREATE INDEX IF NOT EXISTS ix_usuario_propriedade_id_propriedade
+    ON usuario_propriedade (id_propriedade);
+
 CREATE TABLE IF NOT EXISTS producao (
     id_producao      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     ano              SMALLINT NOT NULL,

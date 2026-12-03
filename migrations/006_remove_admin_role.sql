@@ -1,6 +1,0 @@
-BEGIN;
-
-ALTER TABLE usuario
-    DROP COLUMN IF EXISTS is_admin;
-
-COMMIT;
