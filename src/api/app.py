@@ -657,6 +657,7 @@ def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, 
                     periods.mes,
                     producao.volume_litros,
                     producao.n_vacas_lactacao,
+                    COALESCE(producao.previsao, 0) AS previsao,
                     preco.preco_litro_propriedade,
                     preco.valor_total_pago,
                     preco.preco_cepea_estado,
@@ -666,9 +667,16 @@ def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, 
                     custo.custo_outros_insumos,
                     custo.custo_energia,
                     custo.custo_mao_de_obra,
-                    producao.id_producao IS NOT NULL AS has_production,
+                    custo.custo_total,
+                    producao.id_producao IS NOT NULL
+                        AND producao.previsao = 0 AS has_production,
+                    producao.id_producao IS NOT NULL
+                        AND producao.previsao = 1 AS has_prediction,
                     preco.id_preco_mes IS NOT NULL AS has_price,
-                    custo.id_custo IS NOT NULL AS has_cost
+                    custo.id_custo IS NOT NULL
+                        AND custo.previsao = 0 AS has_cost,
+                    custo.id_custo IS NOT NULL
+                        AND custo.previsao = 1 AS has_cost_prediction
                 FROM periods
                 LEFT JOIN producao
                     ON producao.id_propriedade = :property_id
@@ -699,6 +707,7 @@ def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, 
             "custo_outros_insumos",
             "custo_energia",
             "custo_mao_de_obra",
+            "custo_total",
         )
         for row in rows:
             month = {
@@ -706,13 +715,33 @@ def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, 
                 "month": row["mes"],
                 "lactating_cows": row["n_vacas_lactacao"],
                 "has_production": bool(row["has_production"]),
+                "has_prediction": bool(row["has_prediction"]),
                 "has_price": bool(row["has_price"]),
                 "has_cost": bool(row["has_cost"]),
+                "has_cost_prediction": bool(row["has_cost_prediction"]),
             }
             month.update(
                 {column: _number(row[column]) for column in number_columns}
             )
             months.append(month)
+
+        cepea_sc_rows = connection.execute(
+            text("""
+                SELECT ano, mes, preco_medio, previsao
+                FROM preco_cepea_mensal
+                WHERE estado = 'sc'
+                ORDER BY ano, mes
+            """)
+        ).mappings()
+        cepea_sc = [
+            {
+                "year": row["ano"],
+                "month": row["mes"],
+                "price": _number(row["preco_medio"]),
+                "prediction": bool(row["previsao"]),
+            }
+            for row in cepea_sc_rows
+        ]
 
     return {
         "property": {
@@ -722,6 +751,7 @@ def get_dashboard(property_id: UUID, lactovision_session: Annotated[str | None, 
             "address": property_row["endereco"],
         },
         "months": months,
+        "cepea_sc": cepea_sc,
     }
 
 
@@ -739,15 +769,17 @@ def save_production(
         connection.execute(
             _property_statement("""
                 INSERT INTO producao (
-                    id_propriedade, ano, mes, volume_litros, n_vacas_lactacao
+                    id_propriedade, ano, mes, volume_litros, n_vacas_lactacao,
+                    previsao
                 )
                 VALUES (
-                    :property_id, :year, :month, :liters, :lactating_cows
+                    :property_id, :year, :month, :liters, :lactating_cows, 0
                 )
                 ON CONFLICT (id_propriedade, ano, mes)
                 DO UPDATE SET
                     volume_litros = EXCLUDED.volume_litros,
-                    n_vacas_lactacao = EXCLUDED.n_vacas_lactacao
+                    n_vacas_lactacao = EXCLUDED.n_vacas_lactacao,
+                    previsao = 0
             """),
             {
                 "property_id": property_id,
@@ -804,11 +836,15 @@ def save_costs(
             _property_statement("""
                 INSERT INTO custo (
                     id_propriedade, ano, mes, custo_racao, custo_veterinario,
-                    custo_outros_insumos, custo_energia, custo_mao_de_obra
+                    custo_outros_insumos, custo_energia, custo_mao_de_obra,
+                    custo_total, previsao
                 )
                 VALUES (
                     :property_id, :year, :month, :feed, :veterinarian,
-                    :other_inputs, :energy, :labor
+                    :other_inputs, :energy, :labor,
+                    COALESCE(:feed, 0) + COALESCE(:veterinarian, 0) +
+                    COALESCE(:other_inputs, 0) + COALESCE(:energy, 0) +
+                    COALESCE(:labor, 0), 0
                 )
                 ON CONFLICT (id_propriedade, ano, mes)
                 DO UPDATE SET
@@ -816,7 +852,9 @@ def save_costs(
                     custo_veterinario = EXCLUDED.custo_veterinario,
                     custo_outros_insumos = EXCLUDED.custo_outros_insumos,
                     custo_energia = EXCLUDED.custo_energia,
-                    custo_mao_de_obra = EXCLUDED.custo_mao_de_obra
+                    custo_mao_de_obra = EXCLUDED.custo_mao_de_obra,
+                    custo_total = EXCLUDED.custo_total,
+                    previsao = 0
             """),
             {
                 "property_id": property_id,

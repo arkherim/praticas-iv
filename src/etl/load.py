@@ -1,4 +1,5 @@
 from uuid import UUID
+from decimal import Decimal, ROUND_HALF_UP
 
 import pandas as pd
 from sqlalchemy import MetaData, Table, func, text
@@ -13,9 +14,39 @@ def _ensure_cepea_table(connection) -> Table:
             mes SMALLINT NOT NULL,
             estado VARCHAR(10) NOT NULL CHECK (estado = 'brasil' OR estado ~ '^[a-z]{2}$'),
             preco_medio DOUBLE PRECISION NOT NULL,
+            previsao SMALLINT NOT NULL DEFAULT 0,
             atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY (ano, mes, estado)
         )
+    """))
+    connection.execute(text("""
+        ALTER TABLE preco_cepea_mensal
+        ADD COLUMN IF NOT EXISTS previsao SMALLINT DEFAULT 0
+    """))
+    connection.execute(text("""
+        ALTER TABLE preco_cepea_mensal
+        DROP CONSTRAINT IF EXISTS ck_preco_cepea_mensal_previsao
+    """))
+    connection.execute(text("""
+        UPDATE preco_cepea_mensal SET previsao = 0 WHERE previsao IS NULL
+    """))
+    connection.execute(text("""
+        ALTER TABLE preco_cepea_mensal
+        ALTER COLUMN previsao DROP DEFAULT
+    """))
+    connection.execute(text("""
+        ALTER TABLE preco_cepea_mensal
+        ALTER COLUMN previsao TYPE SMALLINT
+            USING CASE WHEN previsao IN (0, 1) THEN previsao::smallint ELSE NULL END
+    """))
+    connection.execute(text("""
+        ALTER TABLE preco_cepea_mensal
+        ALTER COLUMN previsao SET DEFAULT 0,
+        ALTER COLUMN previsao SET NOT NULL
+    """))
+    connection.execute(text("""
+        ALTER TABLE preco_cepea_mensal
+        ADD CONSTRAINT ck_preco_cepea_mensal_previsao CHECK (previsao IN (0, 1))
     """))
     return Table("preco_cepea_mensal", MetaData(), autoload_with=connection)
 
@@ -23,10 +54,19 @@ def _ensure_cepea_table(connection) -> Table:
 def _insert_new_cepea_rows(connection, cepea: pd.DataFrame, table: Table) -> int:
     if cepea.empty:
         return 0
-    records = cepea.to_dict(orient="records")
+    records = [
+        {**record, "previsao": 0}
+        for record in cepea.to_dict(orient="records")
+    ]
     statement = insert(table).values(records)
-    statement = statement.on_conflict_do_nothing(
-        index_elements=["ano", "mes", "estado"]
+    statement = statement.on_conflict_do_update(
+        index_elements=["ano", "mes", "estado"],
+        set_={
+            "preco_medio": statement.excluded.preco_medio,
+            "previsao": 0,
+            "atualizado_em": func.now(),
+        },
+        where=table.c.previsao == 1,
     ).returning(table.c.ano)
     return len(connection.execute(statement).fetchall())
 
@@ -69,6 +109,13 @@ def _upsert_monthly_rows(
 
 def load_cost_data(engine: Engine, costs: pd.DataFrame, property_id: str) -> int:
     property_uuid = UUID(property_id)
+    cost_columns = (
+        "custo_racao",
+        "custo_veterinario",
+        "custo_outros_insumos",
+        "custo_energia",
+        "custo_mao_de_obra",
+    )
     records = []
     for row in costs.to_dict(orient="records"):
         record = {
@@ -76,6 +123,16 @@ def load_cost_data(engine: Engine, costs: pd.DataFrame, property_id: str) -> int
             for column, value in row.items()
         }
         record["id_propriedade"] = property_uuid
+        record["custo_total"] = sum(
+            (
+                Decimal(str(record[column]))
+                if record.get(column) is not None
+                else Decimal("0")
+                for column in cost_columns
+            ),
+            Decimal("0"),
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        record["previsao"] = 0
         records.append(record)
 
     with engine.begin() as connection:
@@ -104,6 +161,7 @@ def load_monthly_data(
                 "n_vacas_lactacao": row["qtd_vacas"],
                 "tipo_alimentacao": None,
                 "id_propriedade": property_uuid,
+                "previsao": 0,
             }
             for row in monthly_records
         ]

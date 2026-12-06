@@ -113,6 +113,7 @@ def read_cepea_data(engine: Engine) -> pd.DataFrame:
             text("""
                 SELECT ano, mes, estado, preco_medio
                 FROM preco_cepea_mensal
+                WHERE previsao = 0
                 ORDER BY ano, mes, estado
             """),
             connection,

@@ -132,11 +132,31 @@
       return series;
     }
 
-    function renderAnalytics(records) {
+    function renderAnalytics(records, cepeaSc = []) {
       const monthly = records.map((record) => ({ ...record, label: periodLabel(record.year, record.month) }));
-      const complete = monthly.filter((record) => record.has_production || record.has_price);
+      const complete = monthly.filter((record) =>
+        record.has_production || record.has_prediction || record.has_price
+        || record.has_cost || record.has_cost_prediction
+      );
       const labels = complete.map((record) => record.label);
-      renderLineChart('#chart-volume', [{ values: complete.map((record) => record.volume_litros) }], labels, (v) => number(v, 0));
+      const volumeSeries = [
+        {
+          name: 'Oficial',
+          values: complete.map((record) => record.has_production ? record.volume_litros : null)
+        },
+        {
+          name: 'Previsao',
+          values: complete.map((record) => record.has_prediction ? record.volume_litros : null)
+        }
+      ];
+      renderLineChart('#chart-volume', volumeSeries, labels, (v) => number(v, 0));
+      const volumeLegend = $('#chart-volume-legend');
+      volumeLegend.replaceChildren();
+      volumeSeries.forEach((item, i) => {
+        const entry = document.createElement('span'); entry.className = 'legend-item';
+        const dot = document.createElement('i'); dot.className = 'legend-dot'; dot.style.background = chartColors[i];
+        entry.append(dot, document.createTextNode(item.name)); volumeLegend.append(entry);
+      });
       const priceSeries = [
         { name: 'Propriedade', values: complete.map((r) => r.preco_litro_propriedade) },
         { name: 'CEPEA Brasil', values: complete.map((r) => r.preco_cepea_brasil) },
@@ -151,8 +171,47 @@
         entry.append(dot, document.createTextNode(item.name)); legend.append(entry);
       });
 
+      const scLabels = cepeaSc.map((record) => periodLabel(record.year, record.month));
+      const scSeries = [
+        {
+          name: 'Oficial',
+          values: cepeaSc.map((record) => record.prediction ? null : record.price)
+        },
+        {
+          name: 'Previsao',
+          values: cepeaSc.map((record) => record.prediction ? record.price : null)
+        }
+      ];
+      renderLineChart('#chart-cepea-sc', scSeries, scLabels, (v) => `R$ ${number(v, 2)}`);
+      const scLegend = $('#chart-cepea-sc-legend');
+      scLegend.replaceChildren();
+      scSeries.forEach((item, i) => {
+        const entry = document.createElement('span'); entry.className = 'legend-item';
+        const dot = document.createElement('i'); dot.className = 'legend-dot'; dot.style.background = chartColors[i];
+        entry.append(dot, document.createTextNode(item.name)); scLegend.append(entry);
+      });
+
+      const costSeries = [
+        {
+          name: 'Oficial',
+          values: complete.map((record) => record.has_cost ? record.custo_total : null)
+        },
+        {
+          name: 'Previsao',
+          values: complete.map((record) => record.has_cost_prediction ? record.custo_total : null)
+        }
+      ];
+      renderLineChart('#chart-cost-total', costSeries, labels, (v) => currency(v));
+      const costLegend = $('#chart-cost-total-legend');
+      costLegend.replaceChildren();
+      costSeries.forEach((item, i) => {
+        const entry = document.createElement('span'); entry.className = 'legend-item';
+        const dot = document.createElement('i'); dot.className = 'legend-dot'; dot.style.background = chartColors[i];
+        entry.append(dot, document.createTextNode(item.name)); costLegend.append(entry);
+      });
+
       const scatter = chartFrame('#chart-scatter', 'Vacas em lactacao versus litros produzidos');
-      const points = monthly.filter((r) => Number.isFinite(r.lactating_cows) && Number.isFinite(r.volume_litros));
+      const points = monthly.filter((r) => r.has_production && Number.isFinite(r.lactating_cows) && Number.isFinite(r.volume_litros));
       if (!points.length) { scatter.svg.remove(); $('#chart-scatter').textContent = 'Sem dados suficientes para exibir este grafico.'; }
       else {
         const maxX = Math.max(...points.map((r) => r.lactating_cows), 1), maxY = Math.max(...points.map((r) => r.volume_litros), 1);
@@ -175,7 +234,11 @@
       const corrHost = $('#chart-correlation'); corrHost.replaceChildren();
       const size = 50, pad = 100, corrSvg = svgNode('svg', { viewBox: `0 0 ${pad + size * variables.length} ${pad + size * variables.length}`, role: 'img', 'aria-label': 'Matriz de correlacao de cinco variaveis' }); corrHost.append(corrSvg);
       const correlation = (a, b) => {
-        const pairs = monthly.map((r) => [r[a], r[b]]).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+        const usesProduction = a === 'volume_litros' || b === 'volume_litros';
+        const pairs = monthly
+          .filter((record) => !usesProduction || record.has_production)
+          .map((r) => [r[a], r[b]])
+          .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
         if (pairs.length < 2) return null;
         const mx = pairs.reduce((s, p) => s + p[0], 0) / pairs.length, my = pairs.reduce((s, p) => s + p[1], 0) / pairs.length;
         const cov = pairs.reduce((s, p) => s + (p[0] - mx) * (p[1] - my), 0);
@@ -542,7 +605,10 @@
     function renderCosts() {
       const body = $('#cost-rows');
       body.replaceChildren();
-      const records = monthlyData.filter((record) => record.has_cost).slice().reverse();
+      const records = monthlyData
+        .filter((record) => record.has_cost || record.has_cost_prediction)
+        .slice()
+        .reverse();
       const visibleRecords = pageRows('costs', records, 'cost-pagination');
       if (!records.length) {
         const row = body.insertRow();
@@ -555,16 +621,20 @@
         const row = body.insertRow();
         addCell(row, periodLabel(record.year, record.month));
         for (const value of costValues(record)) addCell(row, currency(value));
-        addCell(row, currency(costValues(record).reduce((sum, value) => sum + (value || 0), 0)));
+        addCell(row, record.has_cost_prediction
+          ? `${currency(record.custo_total)} (previsao)`
+          : currency(record.custo_total));
         const action = row.insertCell();
-        action.append(makeEditButton(periodLabel(record.year, record.month), record.year, record.month, 'cost'));
+        if (record.has_cost) {
+          action.append(makeEditButton(periodLabel(record.year, record.month), record.year, record.month, 'cost'));
+        }
       }
     }
 
     function renderProduction() {
       const body = $('#production-rows');
       body.replaceChildren();
-      const records = monthlyData.filter((record) => record.has_production).slice().reverse();
+      const records = monthlyData.filter((record) => record.has_production || record.has_prediction).slice().reverse();
       const visibleRecords = pageRows('production', records, 'production-pagination');
       if (!records.length) {
         const row = body.insertRow();
@@ -577,11 +647,15 @@
         const row = body.insertRow();
         addCell(row, periodLabel(record.year, record.month));
         addCell(row, number(record.lactating_cows));
-        addCell(row, `${number(record.volume_litros, 2)} L`);
+        addCell(row, record.has_prediction
+          ? `${number(record.volume_litros, 2)} L (previsao)`
+          : `${number(record.volume_litros, 2)} L`);
         addCell(row, currency(record.preco_litro_propriedade));
         addCell(row, currency(record.valor_total_pago));
         const action = row.insertCell();
-        action.append(makeEditButton(periodLabel(record.year, record.month), record.year, record.month, 'production'));
+        if (record.has_production) {
+          action.append(makeEditButton(periodLabel(record.year, record.month), record.year, record.month, 'production'));
+        }
       }
     }
 
@@ -593,15 +667,25 @@
       if (empty) return;
 
       const latest = monthlyData[monthlyData.length - 1];
-      const costs = costValues(latest).reduce((sum, value) => sum + (value || 0), 0);
+      const costs = latest.custo_total ?? costValues(latest).reduce((sum, value) => sum + (value || 0), 0);
       const margin = latest.has_cost && latest.valor_total_pago != null
         ? latest.valor_total_pago - costs
         : null;
       const cards = [
         ['Periodo mais recente', periodLabel(latest.year, latest.month)],
-        ['Producao', latest.has_production ? `${number(latest.volume_litros, 2)} L` : 'Sem registro'],
+        [
+          latest.has_prediction ? 'Previsao de producao' : 'Producao',
+          latest.has_prediction
+            ? `${number(latest.volume_litros, 2)} L (prevista)`
+            : latest.has_production ? `${number(latest.volume_litros, 2)} L` : 'Sem registro'
+        ],
         ['Valor total pago', currency(latest.valor_total_pago)],
-        ['Custos do mes', latest.has_cost ? currency(costs) : 'Sem registro'],
+        [
+          latest.has_cost_prediction ? 'Previsao de gastos' : 'Custos do mes',
+          latest.has_cost_prediction
+            ? `${currency(costs)} (previstos)`
+            : latest.has_cost ? currency(costs) : 'Sem registro'
+        ],
         ['Margem operacional', margin == null ? 'Dados incompletos' : currency(margin)]
       ];
       const container = $('#kpis');
@@ -625,10 +709,14 @@
       for (const record of visibleRecords) {
         const row = body.insertRow();
         addCell(row, periodLabel(record.year, record.month));
-        addCell(row, record.has_production ? `${number(record.volume_litros, 2)} L` : '—');
+        addCell(row, record.has_production
+          ? `${number(record.volume_litros, 2)} L`
+          : record.has_prediction ? `${number(record.volume_litros, 2)} L (prevista)` : '—');
         addCell(row, currency(record.valor_total_pago));
         const totalCosts = costValues(record).reduce((sum, value) => sum + (value || 0), 0);
-        addCell(row, record.has_cost ? currency(totalCosts) : '—');
+        addCell(row, record.has_cost
+          ? currency(record.custo_total ?? totalCosts)
+          : record.has_cost_prediction ? `${currency(record.custo_total)} (previstos)` : '—');
         const rowMargin = record.has_cost && record.valor_total_pago != null
           ? record.valor_total_pago - totalCosts
           : null;
@@ -643,7 +731,7 @@
         const result = await api(`/api/properties/${selectedProperty.id}/dashboard`);
         monthlyData = result.months;
         renderHome();
-        renderAnalytics(monthlyData);
+        renderAnalytics(monthlyData, result.cepea_sc);
         renderCosts();
         renderProduction();
       } catch (error) {

@@ -40,13 +40,26 @@ CREATE TABLE IF NOT EXISTS producao (
     volume_litros    NUMERIC(14, 2) NOT NULL CHECK (volume_litros >= 0),
     n_vacas_lactacao INTEGER NOT NULL CHECK (n_vacas_lactacao >= 0),
     tipo_alimentacao TEXT,
-    id_propriedade   UUID NOT NULL REFERENCES propriedade (id_propriedade)
+    id_propriedade   UUID NOT NULL REFERENCES propriedade (id_propriedade),
+    previsao         SMALLINT NOT NULL DEFAULT 0
 );
 
 ALTER TABLE producao
     ADD COLUMN IF NOT EXISTS ano SMALLINT;
 ALTER TABLE producao
     ADD COLUMN IF NOT EXISTS mes SMALLINT;
+ALTER TABLE producao
+    ADD COLUMN IF NOT EXISTS previsao SMALLINT DEFAULT 0;
+UPDATE producao
+    SET previsao = 0
+    WHERE previsao IS NULL;
+ALTER TABLE producao
+    ALTER COLUMN previsao SET DEFAULT 0,
+    ALTER COLUMN previsao SET NOT NULL;
+ALTER TABLE producao
+    DROP CONSTRAINT IF EXISTS ck_producao_previsao;
+ALTER TABLE producao
+    ADD CONSTRAINT ck_producao_previsao CHECK (previsao IN (0, 1));
 ALTER TABLE producao
     ALTER COLUMN tipo_alimentacao DROP NOT NULL;
 
@@ -105,13 +118,43 @@ CREATE TABLE IF NOT EXISTS custo (
     custo_outros_insumos NUMERIC(14, 2) CHECK (custo_outros_insumos >= 0),
     custo_energia        NUMERIC(14, 2) CHECK (custo_energia >= 0),
     custo_mao_de_obra    NUMERIC(14, 2) CHECK (custo_mao_de_obra >= 0),
-    id_propriedade       UUID NOT NULL REFERENCES propriedade (id_propriedade)
+    id_propriedade       UUID NOT NULL REFERENCES propriedade (id_propriedade),
+    custo_total          NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    previsao             SMALLINT NOT NULL DEFAULT 0
 );
 
 ALTER TABLE custo
     ADD COLUMN IF NOT EXISTS ano SMALLINT;
 ALTER TABLE custo
     ADD COLUMN IF NOT EXISTS mes SMALLINT;
+ALTER TABLE custo
+    ADD COLUMN IF NOT EXISTS custo_total NUMERIC(14, 2) DEFAULT 0;
+ALTER TABLE custo
+    ADD COLUMN IF NOT EXISTS previsao SMALLINT DEFAULT 0;
+UPDATE custo
+    SET previsao = 0
+    WHERE previsao IS NULL;
+UPDATE custo
+    SET custo_total =
+        COALESCE(custo_racao, 0) +
+        COALESCE(custo_veterinario, 0) +
+        COALESCE(custo_outros_insumos, 0) +
+        COALESCE(custo_energia, 0) +
+        COALESCE(custo_mao_de_obra, 0)
+    WHERE previsao = 0;
+ALTER TABLE custo
+    ALTER COLUMN custo_total SET DEFAULT 0,
+    ALTER COLUMN custo_total SET NOT NULL,
+    ALTER COLUMN previsao SET DEFAULT 0,
+    ALTER COLUMN previsao SET NOT NULL;
+ALTER TABLE custo
+    DROP CONSTRAINT IF EXISTS ck_custo_total;
+ALTER TABLE custo
+    ADD CONSTRAINT ck_custo_total CHECK (custo_total >= 0);
+ALTER TABLE custo
+    DROP CONSTRAINT IF EXISTS ck_custo_previsao;
+ALTER TABLE custo
+    ADD CONSTRAINT ck_custo_previsao CHECK (previsao IN (0, 1));
 
 DO $$
 DECLARE
@@ -195,10 +238,28 @@ CREATE TABLE IF NOT EXISTS preco_cepea_mensal (
     mes           SMALLINT NOT NULL,
     estado        VARCHAR(10) NOT NULL,
     preco_medio   DOUBLE PRECISION NOT NULL,
+    previsao      SMALLINT NOT NULL DEFAULT 0,
     atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (ano, mes, estado)
 );
 
+ALTER TABLE preco_cepea_mensal
+    ADD COLUMN IF NOT EXISTS previsao SMALLINT DEFAULT 0;
+ALTER TABLE preco_cepea_mensal
+    DROP CONSTRAINT IF EXISTS ck_preco_cepea_mensal_previsao;
+UPDATE preco_cepea_mensal
+    SET previsao = 0
+    WHERE previsao IS NULL;
+ALTER TABLE preco_cepea_mensal
+    ALTER COLUMN previsao DROP DEFAULT;
+ALTER TABLE preco_cepea_mensal
+    ALTER COLUMN previsao TYPE SMALLINT
+        USING CASE WHEN previsao IN (0, 1) THEN previsao::smallint ELSE NULL END;
+ALTER TABLE preco_cepea_mensal
+    ALTER COLUMN previsao SET DEFAULT 0,
+    ALTER COLUMN previsao SET NOT NULL;
+ALTER TABLE preco_cepea_mensal
+    ADD CONSTRAINT ck_preco_cepea_mensal_previsao CHECK (previsao IN (0, 1));
 ALTER TABLE preco_cepea_mensal
     ADD COLUMN IF NOT EXISTS ano SMALLINT;
 ALTER TABLE preco_cepea_mensal
