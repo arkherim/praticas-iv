@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -39,12 +40,40 @@ logger = logging.getLogger(__name__)
 load_dotenv(ROOT_DIR / ".env")
 
 
+def _train_models_on_startup() -> None:
+    from src.ml.train.cepea import main as train_cepea
+    from src.ml.train_production import main as train_production
+    from src.ml.train_costs import main as train_costs
+
+    for name, train in (
+        ("preço CEPEA", train_cepea),
+        ("produção", train_production),
+        ("custos", train_costs),
+    ):
+        logger.info("Iniciando treinamento do modelo de %s.", name)
+        train()
+        logger.info("Treinamento do modelo de %s concluído.", name)
+
+
+async def _run_startup_training() -> None:
+    try:
+        await asyncio.to_thread(_train_models_on_startup)
+    except Exception:
+        logger.exception("Falha ao treinar modelos durante a inicialização da aplicação.")
+
+
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     apply_schema(
         get_engine(),
         ROOT_DIR / "migrations" / "001_create_lactovision_schema.sql",
     )
+    if os.getenv("TRAIN_MODELS_ON_STARTUP", "true").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        application.state.model_training_task = asyncio.create_task(
+            _run_startup_training()
+        )
     yield
     dispose_engine()
 

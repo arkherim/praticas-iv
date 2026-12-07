@@ -153,12 +153,10 @@
     }
     .empty p { max-width: 520px; margin: 8px auto 18px; color: var(--muted); }
     .actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
-    .kpi-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 14px; }
-    .kpi-value { font-size: 22px; font-weight: 700; }
     .analytics-intro { margin-top:-8px; margin-bottom:18px; }
     .chart-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
     .chart-card { min-width:0; }
+    .chart-card-wide { grid-column:1 / -1; }
     .chart-card h3 { margin-bottom:4px; }
     .chart-card > p { margin-bottom:8px; font-size:13px; }
     .chart { width:100%; min-height:220px; }

@@ -118,16 +118,43 @@
     }
 
     function renderLineChart(target, series, labels, format) {
+      const card = $(target).closest('.chart-card');
+      const validIndices = labels.map((_, index) => index).filter((index) =>
+        series.some((item) => Number.isFinite(item.values[index]))
+      );
+      if (!validIndices.length) {
+        card?.classList.add('hidden');
+        $(target).textContent = 'Sem dados suficientes para exibir este grafico.';
+        return;
+      }
+      card?.classList.remove('hidden');
+      const firstIndex = validIndices[0];
+      const lastIndex = validIndices[validIndices.length - 1];
+      const visibleLabels = labels.slice(firstIndex, lastIndex + 1);
+      const visibleSeries = series.map((item) => ({
+        ...item,
+        values: item.values.slice(firstIndex, lastIndex + 1)
+      }));
       const frame = chartFrame(target, 'Serie temporal mensal');
-      const all = series.flatMap((item) => item.values.filter(Number.isFinite));
-      if (!all.length) { frame.svg.remove(); $(target).textContent = 'Sem dados suficientes para exibir este grafico.'; return; }
-      const scale = chartAxes(frame, all, labels, format);
-      const xAt = (i) => labels.length < 2 ? (frame.left + frame.right) / 2 : frame.left + (frame.right - frame.left) * i / (labels.length - 1);
+      const all = visibleSeries.flatMap((item) => item.values.filter(Number.isFinite));
+      const scale = chartAxes(frame, all, visibleLabels, format);
+      const xAt = (i) => visibleLabels.length < 2 ? (frame.left + frame.right) / 2 : frame.left + (frame.right - frame.left) * i / (visibleLabels.length - 1);
       const yAt = (v) => frame.bottom - (v - scale.min) / scale.range * (frame.bottom - frame.top);
-      series.forEach((item, seriesIndex) => {
-        const points = item.values.map((value, i) => Number.isFinite(value) ? `${xAt(i)},${yAt(value)}` : null).filter(Boolean).join(' ');
-        if (points) svgNode('polyline', { points, fill: 'none', stroke: chartColors[seriesIndex], 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, frame.svg);
-        item.values.forEach((value, i) => { if (Number.isFinite(value)) svgNode('circle', { cx: xAt(i), cy: yAt(value), r: 3.5, fill: chartColors[seriesIndex] }, frame.svg); });
+      visibleSeries.forEach((item, seriesIndex) => {
+        let segment = [];
+        const drawSegment = () => {
+          if (segment.length > 1) svgNode('polyline', { points: segment.join(' '), fill: 'none', stroke: item.color || chartColors[seriesIndex % chartColors.length], 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, frame.svg);
+          segment = [];
+        };
+        item.values.forEach((value, i) => {
+          if (!Number.isFinite(value)) {
+            drawSegment();
+            return;
+          }
+          segment.push(`${xAt(i)},${yAt(value)}`);
+          svgNode('circle', { cx: xAt(i), cy: yAt(value), r: 3.5, fill: item.color || chartColors[seriesIndex % chartColors.length] }, frame.svg);
+        });
+        drawSegment();
       });
       return series;
     }
@@ -171,18 +198,27 @@
         entry.append(dot, document.createTextNode(item.name)); legend.append(entry);
       });
 
-      const scLabels = cepeaSc.map((record) => periodLabel(record.year, record.month));
+      const cepeaByMonth = new Map(cepeaSc.map((record) => [
+        `${record.year}-${String(record.month).padStart(2, '0')}`,
+        record
+      ]));
       const scSeries = [
         {
           name: 'Oficial',
-          values: cepeaSc.map((record) => record.prediction ? null : record.price)
+          values: complete.map((record) => {
+            const cepea = cepeaByMonth.get(`${record.year}-${String(record.month).padStart(2, '0')}`);
+            return cepea && !cepea.prediction ? cepea.price : null;
+          })
         },
         {
           name: 'Previsao',
-          values: cepeaSc.map((record) => record.prediction ? record.price : null)
+          values: complete.map((record) => {
+            const cepea = cepeaByMonth.get(`${record.year}-${String(record.month).padStart(2, '0')}`);
+            return cepea?.prediction ? cepea.price : null;
+          })
         }
       ];
-      renderLineChart('#chart-cepea-sc', scSeries, scLabels, (v) => `R$ ${number(v, 2)}`);
+      renderLineChart('#chart-cepea-sc', scSeries, labels, (v) => `R$ ${number(v, 2)}`);
       const scLegend = $('#chart-cepea-sc-legend');
       scLegend.replaceChildren();
       scSeries.forEach((item, i) => {
@@ -210,20 +246,61 @@
         entry.append(dot, document.createTextNode(item.name)); costLegend.append(entry);
       });
 
+      const lastPaidPrice = monthly.slice().reverse().find((record) =>
+        record.has_price && Number.isFinite(record.preco_litro_propriedade)
+      )?.preco_litro_propriedade;
+      const historicalMargin = complete.map((record) => {
+        if (!record.has_cost || !record.has_price || !Number.isFinite(record.valor_total_pago)) return null;
+        const totalCosts = record.custo_total ?? costValues(record).reduce((sum, value) => sum + (value || 0), 0);
+        return record.valor_total_pago - totalCosts;
+      });
+      const estimatedMargin = complete.map((record) => (
+        record.has_prediction && record.has_cost_prediction && Number.isFinite(lastPaidPrice)
+          ? record.volume_litros * lastPaidPrice - record.custo_total
+          : null
+      ));
+      const lastHistoricalMargin = historicalMargin.reduce(
+        (last, value, index) => value != null ? index : last,
+        -1
+      );
+      if (estimatedMargin.some(Number.isFinite) && lastHistoricalMargin >= 0) {
+        estimatedMargin[lastHistoricalMargin] = historicalMargin[lastHistoricalMargin];
+      }
+      const marginSeries = [
+        { name: 'Historico oficial', values: historicalMargin },
+        { name: 'Estimativa', values: estimatedMargin, color: chartColors[1] }
+      ];
+      renderLineChart('#chart-margin', marginSeries, labels, (v) => currency(v));
+      const marginLegend = $('#chart-margin-legend');
+      marginLegend.replaceChildren();
+      marginSeries.forEach((item, i) => {
+        const entry = document.createElement('span'); entry.className = 'legend-item';
+        const dot = document.createElement('i'); dot.className = 'legend-dot';
+        dot.style.background = item.color || chartColors[i];
+        entry.append(dot, document.createTextNode(item.name)); marginLegend.append(entry);
+      });
+
       const scatter = chartFrame('#chart-scatter', 'Vacas em lactacao versus litros produzidos');
       const points = monthly.filter((r) => r.has_production && Number.isFinite(r.lactating_cows) && Number.isFinite(r.volume_litros));
-      if (!points.length) { scatter.svg.remove(); $('#chart-scatter').textContent = 'Sem dados suficientes para exibir este grafico.'; }
+      const scatterCard = $('#chart-scatter').closest('.chart-card');
+      if (!points.length) { scatterCard.classList.add('hidden'); scatter.svg.remove(); }
       else {
-        const maxX = Math.max(...points.map((r) => r.lactating_cows), 1), maxY = Math.max(...points.map((r) => r.volume_litros), 1);
+        scatterCard.classList.remove('hidden');
+        const minX = Math.min(...points.map((r) => r.lactating_cows));
+        const maxX = Math.max(...points.map((r) => r.lactating_cows));
+        const minY = Math.min(...points.map((r) => r.volume_litros));
+        const maxY = Math.max(...points.map((r) => r.volume_litros));
+        const rangeX = maxX - minX || 1;
+        const rangeY = maxY - minY || 1;
         const maxPaid = Math.max(...points.map((r) => r.valor_total_pago || 0), 1);
         [0, .25, .5, .75, 1].forEach((fraction) => {
           const x = scatter.left + (scatter.right - scatter.left) * fraction;
           const y = scatter.bottom - (scatter.bottom - scatter.top) * fraction;
           svgNode('line', { x1: scatter.left, x2: scatter.right, y1: y, y2: y, stroke: 'var(--border)' }, scatter.svg);
-          const xt = svgNode('text', { x, y: scatter.bottom + 20, 'text-anchor': 'middle' }, scatter.svg); xt.textContent = number(maxX * fraction);
-          const yt = svgNode('text', { x: scatter.left - 7, y: y + 4, 'text-anchor': 'end' }, scatter.svg); yt.textContent = number(maxY * fraction);
+          const xt = svgNode('text', { x, y: scatter.bottom + 20, 'text-anchor': 'middle' }, scatter.svg); xt.textContent = number(minX + rangeX * fraction);
+          const yt = svgNode('text', { x: scatter.left - 7, y: y + 4, 'text-anchor': 'end' }, scatter.svg); yt.textContent = number(minY + rangeY * (1 - fraction));
         });
-        points.forEach((r) => svgNode('circle', { cx: scatter.left + r.lactating_cows / maxX * (scatter.right - scatter.left), cy: scatter.bottom - r.volume_litros / maxY * (scatter.bottom - scatter.top), r: 5 + Math.sqrt((r.valor_total_pago || 0) / maxPaid) * 10, fill: chartColors[0], 'fill-opacity': .65, stroke: '#fff', 'stroke-width': 1.5 }, scatter.svg));
+        points.forEach((r) => svgNode('circle', { cx: scatter.left + (r.lactating_cows - minX) / rangeX * (scatter.right - scatter.left), cy: scatter.bottom - (r.volume_litros - minY) / rangeY * (scatter.bottom - scatter.top), r: 5 + Math.sqrt((r.valor_total_pago || 0) / maxPaid) * 10, fill: chartColors[0], 'fill-opacity': .65, stroke: '#fff', 'stroke-width': 1.5 }, scatter.svg));
       }
 
       const variables = [
@@ -231,8 +308,21 @@
         { key: 'preco_litro_propriedade', label: 'Preco/L' }, { key: 'valor_total_pago', label: 'Pagamento' },
         { key: 'preco_cepea_estado', label: 'CEPEA estado' }
       ];
+      const activeVariables = variables.filter((variable) => {
+        const values = monthly
+          .filter((record) => variable.key !== 'volume_litros' || record.has_production)
+          .map((record) => record[variable.key])
+          .filter(Number.isFinite);
+        return values.length >= 2 && values.some((value) => value !== values[0]);
+      });
       const corrHost = $('#chart-correlation'); corrHost.replaceChildren();
-      const size = 50, pad = 100, corrSvg = svgNode('svg', { viewBox: `0 0 ${pad + size * variables.length} ${pad + size * variables.length}`, role: 'img', 'aria-label': 'Matriz de correlacao de cinco variaveis' }); corrHost.append(corrSvg);
+      const corrCard = corrHost.closest('.chart-card');
+      if (activeVariables.length < 2) {
+        corrCard.classList.add('hidden');
+        return;
+      }
+      corrCard.classList.remove('hidden');
+      const size = 50, pad = 100, corrSvg = svgNode('svg', { viewBox: `0 0 ${pad + size * activeVariables.length} ${pad + size * activeVariables.length}`, role: 'img', 'aria-label': 'Matriz de correlacao das variaveis com dados disponiveis' }); corrHost.append(corrSvg);
       const correlation = (a, b) => {
         const usesProduction = a === 'volume_litros' || b === 'volume_litros';
         const pairs = monthly
@@ -245,16 +335,16 @@
         const dx = Math.sqrt(pairs.reduce((s, p) => s + (p[0] - mx) ** 2, 0)), dy = Math.sqrt(pairs.reduce((s, p) => s + (p[1] - my) ** 2, 0));
         return dx && dy ? cov / dx / dy : null;
       };
-      variables.forEach((variable, i) => {
+      activeVariables.forEach((variable, i) => {
         const label = svgNode('text', { x: pad - 8, y: pad + i * size + size / 2 + 4, 'text-anchor': 'end' }, corrSvg); label.textContent = variable.label;
-        variables.forEach((other, j) => {
+        activeVariables.forEach((other, j) => {
           const value = correlation(variable.key, other.key);
           const color = value == null ? '#dfe3d9' : value >= 0 ? `rgba(47,107,63,${.15 + Math.abs(value) * .85})` : `rgba(179,64,47,${.15 + Math.abs(value) * .85})`;
           svgNode('rect', { x: pad + j * size, y: pad + i * size, width: size - 2, height: size - 2, rx: 4, fill: color }, corrSvg);
           const text = svgNode('text', { x: pad + j * size + size / 2, y: pad + i * size + size / 2 + 4, 'text-anchor': 'middle', fill: value != null && Math.abs(value) > .58 ? '#fff' : 'var(--text)' }, corrSvg); text.textContent = value == null ? '—' : value.toFixed(2);
         });
       });
-      variables.forEach((variable, j) => { const text = svgNode('text', { x: pad + j * size + size / 2, y: pad - 8, 'text-anchor': 'middle' }, corrSvg); text.textContent = variable.label === 'CEPEA estado' ? 'CEPEA' : variable.label; });
+      activeVariables.forEach((variable, j) => { const text = svgNode('text', { x: pad + j * size + size / 2, y: pad - 8, 'text-anchor': 'middle' }, corrSvg); text.textContent = variable.label === 'CEPEA estado' ? 'CEPEA' : variable.label; });
     }
 
     function periodLabel(year, month) {
@@ -665,43 +755,6 @@
       $('#home-content').classList.toggle('hidden', empty);
       $('#home-loading').classList.add('hidden');
       if (empty) return;
-
-      const latest = monthlyData[monthlyData.length - 1];
-      const costs = latest.custo_total ?? costValues(latest).reduce((sum, value) => sum + (value || 0), 0);
-      const margin = latest.has_cost && latest.valor_total_pago != null
-        ? latest.valor_total_pago - costs
-        : null;
-      const cards = [
-        ['Periodo mais recente', periodLabel(latest.year, latest.month)],
-        [
-          latest.has_prediction ? 'Previsao de producao' : 'Producao',
-          latest.has_prediction
-            ? `${number(latest.volume_litros, 2)} L (prevista)`
-            : latest.has_production ? `${number(latest.volume_litros, 2)} L` : 'Sem registro'
-        ],
-        ['Valor total pago', currency(latest.valor_total_pago)],
-        [
-          latest.has_cost_prediction ? 'Previsao de gastos' : 'Custos do mes',
-          latest.has_cost_prediction
-            ? `${currency(costs)} (previstos)`
-            : latest.has_cost ? currency(costs) : 'Sem registro'
-        ],
-        ['Margem operacional', margin == null ? 'Dados incompletos' : currency(margin)]
-      ];
-      const container = $('#kpis');
-      container.replaceChildren();
-      for (const [label, value] of cards) {
-        const card = document.createElement('div');
-        card.className = 'card';
-        const small = document.createElement('span');
-        small.className = 'kpi-label';
-        small.textContent = label;
-        const strong = document.createElement('strong');
-        strong.className = 'kpi-value';
-        strong.textContent = value;
-        card.append(small, strong);
-        container.append(card);
-      }
 
       const body = $('#home-rows');
       body.replaceChildren();

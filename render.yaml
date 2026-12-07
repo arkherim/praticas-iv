@@ -4,7 +4,7 @@ services:
     runtime: python
     rootDir: .
     buildCommand: python -m pip install -r ./requirements.txt
-    startCommand: python -m uvicorn src.api.app:app --host 0.0.0.0 --port $PORT
+    startCommand: python -m uvicorn src.api.app:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /
     envVars:
       - key: SESSION_SECRET
@@ -13,3 +13,5 @@ services:
         value: "true"
       - key: DATABASE_URL
         sync: false
+      - key: TRAIN_MODELS_ON_STARTUP
+        value: "true"
